@@ -25,14 +25,15 @@ class CatalogueEntry:
 
 
 DEFAULT_MODEL_ID = "shipped"
+EVAL_BAR_MODEL_ID = "v3"  # the entry whose critic drives the Coach's evaluation bar (ADR-0008)
 
 CATALOGUE = (
     CatalogueEntry(
         id=DEFAULT_MODEL_ID,
         label={"en": "Shipped model", "pl": "Model wdrożony"},
         description={
-            "en": "The default opponent, and the model the Coach uses.",
-            "pl": "Domyślny przeciwnik i model, z którego korzysta Trener.",
+            "en": "The default opponent, and the model behind the Coach's hints and move grades.",
+            "pl": "Domyślny przeciwnik i model, z którego Trener bierze podpowiedzi i oceny ruchów.",
         },
         filename=None,
     ),
@@ -61,7 +62,7 @@ CATALOGUE = (
         filename="ppo_cr_self_play.zip",
     ),
     CatalogueEntry(
-        id="v3",
+        id=EVAL_BAR_MODEL_ID,
         label={"en": "v3 model", "pl": "Model v3"},
         description={
             "en": (
@@ -107,6 +108,10 @@ class ModelCatalogue:
             }
             for entry in CATALOGUE
         ]
+
+    def model(self, model_id: str) -> Any:
+        """The loaded model of an entry; None when its file is missing or has an outdated layout."""
+        return self._models[model_id]
 
     def resolve(self, model_id: Optional[str]) -> Optional[tuple[str, Any]]:
         """The (id, model) to play; no id means the Shipped model, or None when it is unavailable."""

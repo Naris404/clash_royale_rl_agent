@@ -82,7 +82,7 @@ export function GameScreen({ store, socket, lang, strings, opponentModel, onExit
           <ArenaView store={store} onPlace={handlePlace} />
           <Toasts toasts={store.toasts} lang={lang} strings={strings} />
         </div>
-        {store.coachEnabled && <CoachPanel store={store} strings={strings} />}
+        {store.coachEnabled && <CoachPanel store={store} lang={lang} strings={strings} />}
       </div>
 
       <HandView

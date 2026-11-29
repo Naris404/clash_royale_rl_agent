@@ -42,8 +42,6 @@ export class GameStore {
   selectedCard: string | null = null;
 
   private toastSeq = 1;
-  private valueMin = Infinity;
-  private valueMax = -Infinity;
   private listeners = new Set<() => void>();
   private version = 0;
 
@@ -70,8 +68,6 @@ export class GameStore {
         this.matchEnd = null;
         this.keyMoments = [];
         this.toasts = [];
-        this.valueMin = Infinity;
-        this.valueMax = -Infinity;
         break;
       case "snapshot":
         this.prevSnap = this.currSnap;
@@ -85,10 +81,6 @@ export class GameStore {
         break;
       case "hint":
         this.hint = msg;
-        if (msg.value != null && Number.isFinite(msg.value)) {
-          this.valueMin = Math.min(this.valueMin, msg.value);
-          this.valueMax = Math.max(this.valueMax, msg.value);
-        }
         break;
       case "feedback":
         this.toasts = [
@@ -134,15 +126,6 @@ export class GameStore {
     return Math.min(1, Math.max(0, (now - this.currAt) / intervalMs));
   }
 
-  /** Normalized position eval 0..1 (0.5 = even) for the eval bar. */
-  normalizedValue(): number | null {
-    const value = this.hint?.value;
-    if (value == null || !Number.isFinite(value)) return null;
-    const span = this.valueMax - this.valueMin;
-    if (span < 1e-6) return 0.5;
-    return Math.min(1, Math.max(0, (value - this.valueMin) / span));
-  }
-
   selectCard(card: string | null): void {
     this.selectedCard = card;
     this.emit();
@@ -156,8 +139,6 @@ export class GameStore {
     this.hint = null;
     this.prevSnap = null;
     this.currSnap = null;
-    this.valueMin = Infinity;
-    this.valueMax = -Infinity;
     this.selectedCard = null;
     this.emit();
   }

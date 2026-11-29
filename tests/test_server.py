@@ -5,12 +5,13 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
+from cr_rl.coach.eval_bar import win_probability
 from cr_rl.coach.evaluator import Suggestion
 from cr_rl.coach.inference import PolicyInspector
 from cr_rl.game.board import REGULATION_TIME
 from cr_rl.game.cards import DECK, cards_dic
 from cr_rl.server.app import create_app
-from cr_rl.server.protocol import parse_client_message
+from cr_rl.server.protocol import dump, parse_client_message
 from cr_rl.server.sessions import (
     HINT_EVERY_TICKS,
     MODE_COACH,
@@ -140,6 +141,26 @@ class TestGameSession:
         for _ in range(HINT_EVERY_TICKS):
             hints.extend(m for m in session.tick() if m.type == "hint")
         assert len(hints) == 1
+
+    def test_hint_carries_the_eval_bar_of_the_bar_critic(self, inspector, untrained_model_path):
+        bar_inspector = PolicyInspector(untrained_model_path)
+        session = GameSession("s-bar", MODE_COACH, inspector, seed=1, bar_inspector=bar_inspector)
+        for _ in range(HINT_EVERY_TICKS - 1):
+            session.tick()
+        (hint,) = [m for m in session.tick() if m.type == "hint"]
+
+        assert hint.value is None  # the Coach itself has no model: the bar does not depend on it
+        assert hint.advantage == bar_inspector.value(session.board, 0) - bar_inspector.value(session.board, 1)
+        assert hint.win_prob == pytest.approx(win_probability(hint.advantage))
+
+    def test_hint_has_no_eval_bar_without_the_bar_critic(self, untrained_model_path):
+        session = GameSession("s-no-bar", MODE_COACH, PolicyInspector(untrained_model_path), seed=1)
+        for _ in range(HINT_EVERY_TICKS - 1):
+            session.tick()
+        (hint,) = [m for m in session.tick() if m.type == "hint"]
+
+        assert hint.value is not None
+        assert not {"advantage", "win_prob"} & dump(hint).keys()
 
     def test_vs_bot_mode_has_no_hints(self, inspector):
         session = GameSession("s3", MODE_VS_BOT, inspector, seed=1)

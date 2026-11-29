@@ -7,12 +7,16 @@ import pytest
 
 from cr_rl.game.board import DEPLOY_ZONES, NUM_ACTIONS, NUM_ZONES
 from cr_rl.coach.evaluator import (
+    BLUNDER_DELTA_V,
     GRADE_BEST,
     GRADE_BLUNDER,
     GRADE_GOOD,
     GRADE_INACCURACY,
+    INACCURACY_DELTA_V,
     CoachEngine,
+    GradeThresholds,
     KeyMomentTracker,
+    classify_grade,
     decode_action,
     encode_action,
     nearest_zone,
@@ -227,11 +231,45 @@ class TestOutcomeScaleGrading:
         assert grade.human_prob == 0.0  # the policy would never play it
         assert grade.grade == expected
 
+    def test_custom_thresholds_change_the_grade(self):
+        coach = CoachEngine(
+            _FixedValueInspector(after=0.45),  # type: ignore[arg-type]
+            thresholds=GradeThresholds(blunder=-0.04, inaccuracy=-0.02),
+        )
+        board = new_board()
+        board.elixir[0] = 10.0
+        set_hand(board, 0, ["Knight", "Giant", "Cannon", "Musketeer"])
+        assert coach.grade_move(board, "Knight", *_zone_xy(0), player=0).grade == GRADE_BLUNDER
+
     def test_key_moments_need_a_swing_of_a_fifth_of_the_outcome_scale(self):
         tracker = KeyMomentTracker()
         tracker.update(1.0, 0.0)
         assert tracker.update(1.5, 0.15) is None
         assert tracker.update(2.0, 0.40) is not None
+
+
+class TestClassifyGrade:
+    @pytest.mark.parametrize(
+        ("is_best", "delta_v", "expected"),
+        [
+            (True, -0.5, GRADE_BEST),  # the policy's own move is best whatever its ΔV
+            (False, None, GRADE_GOOD),
+            (False, -0.05, GRADE_GOOD),
+            (False, -0.10, GRADE_INACCURACY),  # a threshold is inclusive
+            (False, -0.20, GRADE_BLUNDER),
+            (False, 0.3, GRADE_GOOD),
+        ],
+    )
+    def test_default_thresholds(self, is_best, delta_v, expected):
+        assert classify_grade(is_best, delta_v, GradeThresholds()) == expected
+
+    def test_thresholds_default_to_the_v2_constants(self):
+        assert GradeThresholds() == GradeThresholds(BLUNDER_DELTA_V, INACCURACY_DELTA_V)
+
+    @pytest.mark.parametrize(("blunder", "inaccuracy"), [(-0.1, -0.2), (-0.1, -0.1)])
+    def test_blunder_must_be_below_inaccuracy(self, blunder, inaccuracy):
+        with pytest.raises(ValueError, match="below"):
+            GradeThresholds(blunder=blunder, inaccuracy=inaccuracy)
 
 
 class TestKeyMoments:

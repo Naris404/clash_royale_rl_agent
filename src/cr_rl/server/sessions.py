@@ -29,11 +29,12 @@ from cr_rl.game.board import (
 )
 from cr_rl.game.cards import DECK, cards_dic
 from cr_rl.game.decisions import ScheduledAgent
+from cr_rl.coach.eval_bar import advantage, win_probability
 from cr_rl.coach.evaluator import GRADE_SCORE, HINT_EVERY_TICKS, CoachEngine, KeyMomentTracker
 from cr_rl.coach.inference import PolicyInspector
 from cr_rl.agents.logic import LogicAgent
 from cr_rl.agents.rl import RLAgent
-from cr_rl.server.model_catalogue import ModelCatalogue
+from cr_rl.server.model_catalogue import EVAL_BAR_MODEL_ID, ModelCatalogue
 from cr_rl.server.review import pick_strongest_weakest
 from cr_rl.server.protocol import (
     ErrorMsg,
@@ -101,6 +102,7 @@ class GameSession:
         seed: Optional[int] = None,
         rl_model: Any = None,
         rl_model_id: Optional[str] = None,
+        bar_inspector: Optional[PolicyInspector] = None,
     ):
         if mode not in VALID_MODES:
             raise ValueError(f"Nieznany tryb gry: {mode!r}")
@@ -114,6 +116,7 @@ class GameSession:
         # the Coach runs in every mode to build the Match review; only Coach mode shows it live
         self.coach = CoachEngine(inspector, lang=lang)
         self.coach_enabled = mode == MODE_COACH
+        self._bar_inspector = bar_inspector  # the evaluation bar's critic (v3), separate from the Coach's model
         # the RL Opponent plays an already loaded model; without one it is the rule-based bot
         plays_rl = mode == MODE_VS_RL and rl_model is not None
         self.model_id = rl_model_id if plays_rl else None
@@ -244,6 +247,7 @@ class GameSession:
         if self.coach_enabled:
             suggestion = self.coach.suggest(self.board, player=0)
             value = suggestion.value
+            bar_advantage, bar_win_prob = self._eval_bar()
             messages.append(
                 HintMsg(
                     card=suggestion.card,
@@ -256,6 +260,8 @@ class GameSession:
                     top=suggestion.top,
                     source=suggestion.source,
                     aim=suggestion.aim,
+                    advantage=bar_advantage,
+                    win_prob=bar_win_prob,
                 )
             )
         else:
@@ -266,6 +272,13 @@ class GameSession:
         if moment is not None and self.coach_enabled:
             messages.append(KeyMomentMsg(time=moment.time, delta_value=moment.delta_value, note=moment.note))
         return messages
+
+    def _eval_bar(self) -> tuple[Optional[float], Optional[float]]:
+        """The player's Critic advantage and win chance for the evaluation bar; (None, None) without the critic."""
+        if self._bar_inspector is None:
+            return None, None
+        value = advantage(self._bar_inspector, self.board, player=0)
+        return (None, None) if value is None else (value, win_probability(value))
 
     async def run(self, outbox: asyncio.Queue) -> None:
         """Real-time loop; tick runs in an executor so it does not block the loop."""
@@ -434,13 +447,16 @@ class GameSession:
 
 
 class SessionManager:
-    """Registry of active sessions; shared PolicyInspector and Model catalogue (each model once in RAM)."""
+    """Registry of active sessions; shared PolicyInspectors and Model catalogue (each model once in RAM)."""
 
     def __init__(
         self, inspector: Optional[PolicyInspector] = None, catalogue: Optional[ModelCatalogue] = None
     ):
         self.inspector = inspector or PolicyInspector()
         self.catalogue = catalogue or ModelCatalogue(self.inspector.model)
+        # the evaluation bar always reads the v3 critic, whatever model the Coach uses (ADR-0008);
+        # it reuses the catalogue's loaded copy and has no model when the v3 file is missing
+        self.bar_inspector = PolicyInspector(None, model=self.catalogue.model(EVAL_BAR_MODEL_ID))
         self._sessions: dict[str, GameSession] = {}
 
     def create(
@@ -451,7 +467,7 @@ class SessionManager:
         rl_model_id, rl_model = playing if playing else (None, None)
         session = GameSession(
             str(uuid.uuid4()), mode, self.inspector, lang=lang, seed=seed,
-            rl_model=rl_model, rl_model_id=rl_model_id,
+            rl_model=rl_model, rl_model_id=rl_model_id, bar_inspector=self.bar_inspector,
         )
         self._sessions[session.id] = session
         logger.info("Created session %s (mode=%s)", session.id, mode)

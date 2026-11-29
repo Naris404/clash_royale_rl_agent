@@ -136,12 +136,15 @@ class HintMsg(BaseModel):
     slot: Optional[int]
     zone: Optional[int]
     prob: Optional[float]
-    value: Optional[float]
+    value: Optional[float]  # V(s) of the Coach's model, from the player's view
     reason: str
     hint: str
     top: list[dict] = Field(default_factory=list)
     source: str
     aim: Optional[tuple[float, float]] = None  # where the suggested move lands (moves with a push zone)
+    # the evaluation bar (ADR-0008): the v3 Critic advantage and its win chance; None without the v3 model
+    advantage: Optional[float] = None
+    win_prob: Optional[float] = None
 
 
 class FeedbackMsg(BaseModel):
