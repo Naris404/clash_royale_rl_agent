@@ -735,6 +735,21 @@ button {
   background: var(--bad);
 }
 
+.eval-score {
+  align-self: center;
+  font-size: 0.9rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.eval-score-good {
+  color: var(--good);
+}
+
+.eval-score-bad {
+  color: var(--bad);
+}
+
 .key-moments ul {
   margin: 6px 0 0;
   padding-left: 0;

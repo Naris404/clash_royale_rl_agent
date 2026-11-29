@@ -118,10 +118,21 @@ _Avoid_: tip, recommendation
 A large evaluation swing surfaced to the player.
 _Avoid_: highlight, turning point
 
+**Critic advantage**:
+The v3 model's V(s) from the player's view minus its V(s) from the opponent's view: 0 is an
+equal position, and swapping the players negates it. The Coach panel's evaluation bar shows it
+as a signed number and, mapped to an estimated win chance, as the bar's fill (ADR-0008).
+_Avoid_: eval, score, value (that is V(s) from one side)
+
 **Match review**:
 The post-match screen and its data: the result, and every move the player made with its grade,
 the evaluation before and after, and the agent's move from the same position.
 _Avoid_: summary, game report
+
+**Noisy proxy**:
+The stand-in for a human player in the Coach validation: the rule-based bot, each of whose plays is
+replaced with probability ε by a uniformly random legal play, so its skill is known and adjustable.
+_Avoid_: human proxy, simulated human, ε-LogicAgent (that is a Training opponent)
 
 **Opponent**:
 Who the human plays against: the rule-based bot, the RL policy (a model from the
@@ -147,7 +158,8 @@ _Avoid_: v2.1, retrained model
 
 **Shipped model**:
 The v2 checkpoint chosen by the selection protocol (ADR-0002) that passed the Ship
-gate. It is the default RL Opponent and the only model the Coach uses.
+gate. It is the default RL Opponent and the model behind the Coach's Hints and grades
+(the evaluation bar reads the v3 model, ADR-0008).
 _Avoid_: best model, default model
 
 **Model catalogue**:

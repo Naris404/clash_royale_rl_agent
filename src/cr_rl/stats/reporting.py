@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 
 from cr_rl.agents.rl import RLAgent
-from cr_rl.paths import EXPERIMENT_RUNS_DIR
+from cr_rl.paths import COACH_VALIDATION_DIR, COACH_VALIDATION_RESULTS_FILENAME, EXPERIMENT_RUNS_DIR
 from cr_rl.training.matches import play_matches, summarize_matches
 from cr_rl.training.train import DEFAULT_BEST_PATH, DEFAULT_MODEL_DIR, evaluate_model
 
@@ -41,7 +41,7 @@ except ImportError:
 
 
 STATS_DIR = DEFAULT_MODEL_DIR / "stats"
-COACH_VALIDATION_PATH = STATS_DIR / "coach_validation.json"
+COACH_VALIDATION_PATH = COACH_VALIDATION_DIR / COACH_VALIDATION_RESULTS_FILENAME
 KNOWN_MODELS = (
     ("Best (selection)", DEFAULT_BEST_PATH),
     ("Final", DEFAULT_MODEL_DIR / "ppo_cr_final.zip"),
@@ -543,34 +543,37 @@ def save_experiment_plots(
         saved.append(path)
 
     if coach_validation:
-        matches = coach_validation.get("matches", [])
-        grade_names = ["best", "good", "inaccuracy", "blunder"]
-        grade_counts = {
-            grade: sum(int(match.get("grades", {}).get(grade, 0)) for match in matches)
-            for grade in grade_names
-        }
-        fig, axes = plt.subplots(1, 2, figsize=(10, 4))
-        axes[0].bar(
-            ["Wins", "Losses"],
-            [
-                float(coach_validation.get("mean_score_wins", 0)),
-                float(coach_validation.get("mean_score_losses", 0)),
-            ],
-            color=["#22c55e", "#ef4444"],
-        )
-        axes[0].set_ylim(0, 1)
-        axes[0].set_ylabel("Mean move grade")
-        axes[0].set_title("Coach grades vs outcome")
-        axes[1].bar(grade_names, [grade_counts[g] for g in grade_names], color="#8b5cf6")
-        axes[1].set_title("Move grade distribution")
-        axes[1].tick_params(axis="x", rotation=25)
-        path = output_dir / "coach_grading_accuracy.png"
-        fig.tight_layout()
-        fig.savefig(path, dpi=140)
-        plt.close(fig)
-        saved.append(path)
+        saved.append(_plot_coach_validation(coach_validation, output_dir / "coach_validation.png"))
 
     return saved
+
+
+def _errorbar(ax: Any, levels: dict[str, dict], value_key: str, label: str) -> None:
+    """One series of `{ε: {value_key, "ci": [low, high]}}` with its 95% intervals."""
+    x = [float(epsilon) for epsilon in levels]
+    y = np.array([level[value_key] for level in levels.values()], dtype=float)
+    bounds = np.array([level["ci"] or [np.nan, np.nan] for level in levels.values()], dtype=float)
+    ax.errorbar(x, y, yerr=[y - bounds[:, 0], bounds[:, 1] - y], marker="o", capsize=3, label=label)
+
+
+def _plot_coach_validation(results: dict[str, Any], path: Path) -> Path:
+    """Mean match grade (calibrated thresholds) and win rate, both by the proxy's noise level ε."""
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4))
+    for coach, metrics in results["metrics"].items():
+        _errorbar(axes[0], metrics["calibrated"]["dose_response"]["mean_score"], "mean", coach)
+    axes[0].set_ylabel("Mean move grade (calibrated)")
+    axes[0].set_title("Coach grade by noise level")
+    axes[0].legend()
+    _errorbar(axes[1], results["manipulation_check"]["by_epsilon"], "win_rate", "all opponents")
+    axes[1].set_ylabel("Win rate")
+    axes[1].set_title("Proxy win rate by noise level")
+    for ax in axes:
+        ax.set_xlabel("Random-play probability ε")
+        ax.grid(True, alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=140)
+    plt.close(fig)
+    return path
 
 
 def save_report_json(

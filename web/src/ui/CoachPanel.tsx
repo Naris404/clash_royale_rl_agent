@@ -1,15 +1,17 @@
 import type { GameStore } from "../game/store";
-import { formatTime, Strings } from "../i18n";
+import { formatAdvantage, formatTime, Lang, Strings } from "../i18n";
 
 interface Props {
   store: GameStore;
+  lang: Lang;
   strings: Strings;
 }
 
 /** Coach panel: hint, position eval bar, key moments. */
-export function CoachPanel({ store, strings }: Props) {
+export function CoachPanel({ store, lang, strings }: Props) {
   const hint = store.hint;
-  const evalValue = store.normalizedValue();
+  const winProb = hint?.win_prob;
+  const advantage = hint?.advantage;
 
   return (
     <aside className="coach-panel">
@@ -35,18 +37,21 @@ export function CoachPanel({ store, strings }: Props) {
         )}
       </div>
 
-      {evalValue != null && (
-        <div className="eval-section">
+      {winProb != null && advantage != null && (
+        <div className="eval-section" title={`${strings.eval_bar_tooltip} (${Math.round(winProb * 100)}%)`}>
           <div className="eval-label">{strings.eval_bar}</div>
-          <div className="eval-bar" title={hint?.value != null ? hint.value.toFixed(4) : undefined}>
+          <div className="eval-bar">
             <div className="eval-mid" />
             <div
-              className={`eval-fill ${evalValue >= 0.5 ? "eval-good" : "eval-bad"}`}
+              className={`eval-fill ${winProb >= 0.5 ? "eval-good" : "eval-bad"}`}
               style={{
-                height: `${Math.abs(evalValue - 0.5) * 200}%`,
-                [evalValue >= 0.5 ? "bottom" : "top"]: "50%",
+                height: `${Math.abs(winProb - 0.5) * 100}%`,
+                [winProb >= 0.5 ? "bottom" : "top"]: "50%",
               } as React.CSSProperties}
             />
+          </div>
+          <div className={`eval-score ${advantage >= 0 ? "eval-score-good" : "eval-score-bad"}`}>
+            {formatAdvantage(advantage, lang)}
           </div>
         </div>
       )}

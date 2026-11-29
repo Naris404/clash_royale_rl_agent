@@ -44,6 +44,31 @@ KEY_MOMENT_DELTA_V = 0.20
 HINT_EVERY_TICKS = 5  # a hint (and a Key moment check) every 0.5 s at 10 Hz
 
 
+@dataclass(frozen=True)
+class GradeThresholds:
+    """ΔV cut-offs of a non-best move: at or below `blunder` a blunder, at or below `inaccuracy` an inaccuracy."""
+
+    blunder: float = BLUNDER_DELTA_V
+    inaccuracy: float = INACCURACY_DELTA_V
+
+    def __post_init__(self) -> None:
+        if not self.blunder < self.inaccuracy:
+            raise ValueError(f"blunder threshold {self.blunder} must be below inaccuracy {self.inaccuracy}")
+
+
+def classify_grade(is_best: bool, delta_v: Optional[float], thresholds: GradeThresholds) -> str:
+    """Grade of a move from whether the policy would play it and the value change it causes."""
+    # Only the value change grades a non-best move: the policy puts almost all its mass on one or
+    # two of 53 actions, so a low probability does not mean a bad move.
+    if is_best:
+        return GRADE_BEST
+    if delta_v is not None and delta_v <= thresholds.blunder:
+        return GRADE_BLUNDER
+    if delta_v is not None and delta_v <= thresholds.inaccuracy:
+        return GRADE_INACCURACY
+    return GRADE_GOOD
+
+
 def nearest_zone(board: Board, player: int, card: str, x: float, y: float) -> int:
     """Maps any drop position to the nearest discrete RL action zone that is legal for the card.
 
@@ -161,10 +186,12 @@ class CoachEngine:
         *,
         lang: str = "en",
         sim_ticks_after_move: int = 3,
+        thresholds: GradeThresholds = GradeThresholds(),
     ):
         self.inspector = inspector or PolicyInspector()
         self.lang = lang
         self.sim_ticks_after_move = sim_ticks_after_move
+        self.thresholds = thresholds
         self._fallback = LogicAgent() if not self.inspector.available else None
 
     @property
@@ -306,15 +333,8 @@ class CoachEngine:
         estimate: PolicyEstimate,
         delta_v: Optional[float],
     ) -> str:
-        # Only the value change grades a non-best move: the policy puts almost all its mass on one or
-        # two of 53 actions, so a low probability does not mean a bad move.
-        if human_action is not None and human_action == estimate.action:
-            return GRADE_BEST
-        if delta_v is not None and delta_v <= BLUNDER_DELTA_V:
-            return GRADE_BLUNDER
-        if delta_v is not None and delta_v <= INACCURACY_DELTA_V:
-            return GRADE_INACCURACY
-        return GRADE_GOOD
+        is_best = human_action is not None and human_action == estimate.action
+        return classify_grade(is_best, delta_v, self.thresholds)
 
     def _simulate_value_after(
         self, board: Board, player: int, card: str, x: float, y: float

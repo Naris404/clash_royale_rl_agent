@@ -69,3 +69,10 @@ The **v2 Shipped model therefore stays the Shipped model**: the default RL Oppon
 model. v3 is reported as a negative result against the target. Because it is the strongest model
 against learned opponents, it joins the Model catalogue as its own entry (`v3`,
 `models/ppo_cr_v3.zip`) so a player can choose it.
+
+**Coach re-check (2026-11-24).** The 50-match check above was replaced by a larger Coach validation
+(the Noisy proxy, LogicAgent with random plays, against four opponents in 4,000 Report-seed matches;
+docs/rl-agent.md, Coach validation). It confirms the Coach decision: within one noise level and opponent,
+v3's grades rank the won match above the lost one in 43.9% [41.7, 46.3] of pairs even with thresholds
+calibrated to v3, against 72.1% [70.0, 74.1] for the v2 Shipped model, so the Coach keeps the v2 Shipped
+model.

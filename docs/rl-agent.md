@@ -15,7 +15,7 @@ mirror deck), ADR-0005 (arena geometry reopened as **env-v1.1**).
 |---|---|
 | Documented layout | 279-dim observation (version 2), 53 actions (13 deploy zones) |
 | Simulation | env-v1.1 (env-v1 plus the arena geometry of ADR-0005, below): 8-card Deck, air units and splash; crowns decide the match; double elixir from 2:00, overtime and a weakest-tower tiebreak. Playtested and signed off ([checklist](playtest-env-v1.md#env-v11-sign-off)); frozen, tagged `env-v1.1` |
-| Trained model for this layout | the **v2 model**: run `full-seed0` of the final configuration, checkpoint at 601,524 steps, trained on env-v1.1; passes the Ship gate and is the **Shipped model**: the default web RL Opponent and the only model the Coach uses (`models/ppo_cr_best.zip`), see [Results](#v2-model). The player can also pick the self-play model and the v3 model, see [Model catalogue](#model-catalogue) |
+| Trained model for this layout | the **v2 model**: run `full-seed0` of the final configuration, checkpoint at 601,524 steps, trained on env-v1.1; passes the Ship gate and is the **Shipped model**: the default web RL Opponent and the model behind the Coach's Hints and grades (`models/ppo_cr_best.zip`; the evaluation bar reads v3, see [Evaluation bar](#evaluation-bar)), see [Results](#v2-model). The player can also pick the self-play model and the v3 model, see [Model catalogue](#model-catalogue) |
 | **v3 model** | v2 fine-tuned by self-play against Exploiters (ADR-0007); missed its target, so it is not the Shipped model. It is a Model catalogue entry, see [Results](#v3-model) |
 | **v1 model** | historical result only (13 actions); cannot run in env-v1, see [Results](#results) |
 
@@ -440,6 +440,9 @@ later in a run continue the env indices of the earlier ones, so no seed is repla
   top choice is Arrows on a tower (zone, time, both elixirs, probabilities, V(s), outcome), then replays the seeds
   with that play blocked against LogicAgent and the frozen model `F`; writes
   `experiment_runs/arrows/results.json` (committed: the v2 Shipped model with full-seed0's Final model as `F`).
+- `cr-rl-eval-bar`: the Eval bar check, does the Critic advantage behind the Evaluation bar predict the winner and
+  is its win chance calibrated; writes `experiment_runs/eval_bar/results.json` (committed), see
+  [Eval bar check](#eval-bar-check).
 
 No sweep results are committed yet.
 
@@ -619,7 +622,8 @@ catalogue files; use it to check the pipeline before the long run.
 
 The home screen lets the player choose which model plays the RL Opponent in a match vs RL. The
 choices are the fixed **Model catalogue** in `cr_rl/server/model_catalogue.py`; a player picks an entry
-by id, never a file. The Coach always uses the Shipped model, whatever is picked.
+by id, never a file. The Coach's Hints and grades always use the Shipped model and its evaluation bar
+always reads the `v3` entry, whatever is picked (see [Evaluation bar](#evaluation-bar)).
 
 | id | File | Model |
 |---|---|---|
@@ -653,6 +657,29 @@ The v3 model is a copy of the v3 Selected model (SHA-256
 ```bash
 cp experiment_runs/v3/gen2-seed2/checkpoints/ppo_cr_2014080_steps.zip models/ppo_cr_v3.zip
 ```
+
+## Evaluation bar
+
+The Coach panel's bar shows who is winning (ADR-0008). Every Hint (0.5 s) the server computes the
+**Critic advantage** of player 0 with the v3 critic, whatever model the Coach uses:
+
+A = V(s from the player's view) − V(s from the opponent's view), and the win chance p = σ(k · A),
+
+with k = `EVAL_BAR_SLOPE` = 1.676 (`cr_rl/coach/eval_bar.py`), fitted by `cr-rl-eval-bar` on the
+Selection seeds as a logistic regression without intercept, so A = 0 maps to 50%. A is antisymmetric:
+swapping the players negates it. The Hint message carries `advantage` and `win_prob` next to `value`
+(V(s) of the Coach's model, which the Key moments and the Match review's evaluation still use).
+
+The bar's fill is p, anchored at the middle (0.5 = empty, green above for the player, red below), with
+no per-match rescaling; under it the panel shows A as a signed number like a chess engine (`+0.80`,
+`−1.20`; a decimal comma in Polish). The server reuses the catalogue's loaded `v3` model. Without
+`models/ppo_cr_v3.zip` the Hint has no bar fields, `GET /api/health` reports `eval_bar_available: false`
+and the panel hides the bar. k belongs to the current v3 file; replacing it means refitting k.
+
+The bar used to stretch V(s) of the Coach's model between the lowest and highest value seen so far in
+the match. Over 4,000 measured matches that bar predicted the winner barely better than chance and was
+badly calibrated, and raw V(s) has no "0 = equal" point (a mean of +0.60 for v2 and −0.04 for v3 at
+the first tick, and v2's V drifts down to about 0 by 3:00).
 
 ## Results
 
@@ -819,25 +846,53 @@ flags a Key moment when V moves by at least the threshold between two Hints (eve
 
 A move the policy would play itself is still *best*. The policy-probability cutoffs are removed: the v2
 policy puts almost all its mass on one or two of 53 actions, so the median `LogicAgent` move gets
-probability 0.002 and 82% of them would have been blunders by probability alone.
+probability 0.002 and 82% of them would have been blunders by probability alone. `classify_grade()`
+applies this rule to any `GradeThresholds(blunder, inaccuracy)`; the product Coach (the server) uses the
+default, the fixed v2 values −0.20 / −0.10.
 
-Measured with `cr-rl-coach-validate --games 50 --model models/ppo_cr_best.zip` (`LogicAgent` as the
-human proxy vs `LogicAgent`, seeds 0–49, 969 graded moves; `signal_quantiles` in
-`models/stats/coach_validation.json`): ΔV of a move has p5 −0.275, p20 −0.127, median −0.002,
-p95 +0.269, and the V swing between Hints has median 0.007 and p95 0.158. With the v2 thresholds the
-proxy's moves grade 9.7% blunder, 15.1% inaccuracy, 69.3% good and 5.9% best (the old ones flagged 45%
-of moves as blunders by ΔV alone), and a match has about 12.7 Key moments instead of about 160.
-Mean move quality is 0.653 in won and 0.605 in lost matches (pairwise win/loss accuracy 66.1%,
-point-biserial correlation +0.28): the grades agree with the outcome more often than not, on a proxy,
-not human-labelled, benchmark.
+**Where the fixed values come from.** They were set by hand from a first, smaller measurement:
+`LogicAgent` against `LogicAgent`, seeds 0–49, 969 moves graded by the v2 Shipped model
+(`models/stats/coach_validation.json`, committed as a historical record; the current code no longer
+writes or reads it). There ΔV of a move had p5 −0.275, p20 −0.127, median −0.002 and p95 +0.269, so
+−0.20 / −0.10 sit between p5 and p20. The V swing between Hints had median 0.007 and p95 0.158, which
+gives about 12.7 Key moments per match with the 0.20 threshold instead of about 160 with the old one;
+`KEY_MOMENT_DELTA_V` has not been measured again since.
+
+**Calibrated thresholds.** [Coach validation](#coach-validation) gives each Coach model its own
+thresholds: the 0.10 and 0.25 quantiles of ΔV over the Noisy proxy's moves at ε = 0 (pure
+`LogicAgent` play) on the 100 Selection seeds against all four opponents (400 matches, 6,771 moves).
+The quantiles were chosen because they reproduce the hand-set v2 values: v2 calibrates to −0.205 /
+−0.096. The same rule then gives v3 thresholds of the same meaning on its own value scale, −0.144 /
+−0.040 (its median ΔV is +0.073 against v2's −0.002). Calibration uses only Selection seeds, so the
+Report seeds that measure the thresholds never set them.
+
+**Command.** `cr-rl-coach-validate --workers 12` plays the whole design and writes
+`experiment_runs/coach_validation/results.json` (committed) and `moves.jsonl` (every graded move with
+its raw ΔV, whether it is the policy's own choice and its policy probability; gitignored). The defaults
+are the full design; the flags exist for smaller or other runs:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--opponents` | `logic random v2 v3` | player 1: a bot name, a known model (`v2` = `models/ppo_cr_best.zip`, `v3` = `models/ppo_cr_v3.zip`) or `NAME=PATH` |
+| `--coaches` | `v2 v3` | the models that grade every proxy move: a known model or `NAME=PATH` |
+| `--calibration-seeds N` | 100 | the first N Selection seeds |
+| `--report-seeds N` | 200 | the first N Report seeds |
+| `--epsilons` | `0 0.25 0.5 0.75 1` | the proxy's noise levels |
+| `--max-steps N` | none | cut each match after N ticks (smoke runs only) |
+| `--bootstrap`, `--permutations` | 2000, 10000 | resamples for the intervals and the permutation test |
+| `--workers` | 1 | worker processes; the results do not depend on it |
+| `--output` | `experiment_runs/coach_validation` | output directory |
+
+A smoke run, written outside the repo:
+`cr-rl-coach-validate --calibration-seeds 3 --report-seeds 4 --epsilons 0 0.5 1 --output <scratch dir>`.
 
 ### v3 model
 
 Fine-tuned from the three v2 Final models by `cr-rl-v3` (ADR-0007, [v3 plan](#v3-plan)) with the code at
 `5d95548`, 12 envs on the laptop, 27–28 October 2026: about 8 h for training and evaluation together.
 `experiment_runs/v3/results.json` and `arrows.json` are committed, with each run's `manifest.json`,
-`selection.json` and `reference_selection.json`, each Exploiter's `exploiter.json` and the Coach check
-(`coach_validation.json`);
+`selection.json` and `reference_selection.json`, each Exploiter's `exploiter.json` and the first Coach check
+(`coach_validation.json`, superseded by [Coach validation](#coach-validation));
 `cr-rl-results experiment_runs/v3` prints the summary. As for v2, models were chosen on the Selection seeds
 only and every number below is on the 200 Report seeds with the deterministic policy and a 95% Wilson interval.
 
@@ -904,13 +959,12 @@ v3 kept the habit, slightly less often: it still sends Arrows at a tower about 3
 always as soon as it has 3 elixir. Blocking the play no longer changes v3's win rate against either opponent,
 so for v3 the habit neither wins nor loses matches.
 
-**Coach check.** v3 is not used for the Coach. `cr-rl-coach-validate --games 50 --model models/ppo_cr_v3.zip`
-(`experiment_runs/v3/coach_validation.json`) gives a
-correlation of −0.17 between move quality and outcome (win/loss pair accuracy 40.0%, mean quality 0.697 in won
-and 0.711 in lost matches), against +0.28 and 66.1% with the v2 Shipped model
-([Coach thresholds](#coach-thresholds)). The median ΔV of a proxy move is +0.129 under v3 against −0.002 under
-v2, so the v2 thresholds do not fit its value function. `models/stats/coach_validation.json` stays the v2
-measurement.
+**Coach check.** v3 is not used for the Coach. In [Coach validation](#coach-validation) its grades rank won
+against lost matches of the same noise level and opponent correctly in only 43.9% [41.7, 46.3] of pairs with
+its own calibrated thresholds (42.9% [40.7, 45.1] with the fixed v2 ones), against 72.1% [70.0, 74.1] for the
+v2 Shipped model. v3's value function rates the typical proxy move as a gain (median ΔV +0.073 against −0.002
+under v2). The first, 50-match check (`experiment_runs/v3/coach_validation.json`, `LogicAgent` against
+`LogicAgent`) pointed the same way: pair accuracy 40.0% and correlation −0.17, against 66.1% and +0.28 for v2.
 
 How to read the result:
 
@@ -922,6 +976,222 @@ How to read the result:
 - **The target's two halves pull in opposite directions.** The only model that wins at least 90% against
   `LogicAgent`, the v2 Shipped model (no self-play training), loses about 3 in 4 head-to-head matches against
   models with self-play, and no model with self-play training wins more than 80% against `LogicAgent`.
+
+### Coach validation
+
+Do the Coach's move grades track how well a player plays? There are no human-labelled moves, so
+`cr-rl-coach-validate` (`cr_rl/coach/validate.py`) builds a player of known quality. The **Noisy proxy**
+(player 0) is `LogicAgent` whose every play is, with probability ε, replaced by a uniformly random legal
+(card, zone) action; the timing of the plays is unchanged, and the noise has its own RNG, separate from the
+Board's. Before each proxy move is applied, both Coach models, v2 (`models/ppo_cr_best.zip`) and v3
+(`models/ppo_cr_v3.zip`), grade it. Player 1 is `LogicAgent`, `RandomAgent`, the v2 Shipped model or the v3
+model (the frozen models play at Decision points, like the RL Opponent in a Session).
+
+Design: thresholds are calibrated on the 100 Selection seeds at ε = 0 against all four opponents (400
+matches, see [Coach thresholds](#coach-thresholds)); everything below is measured on the 200 Report seeds ×
+ε ∈ {0, 0.25, 0.5, 0.75, 1} × 4 opponents, a full factorial of 4,000 matches with 79,860 graded moves.
+A match's grade is the mean score of its moves (best 1.0, good 0.75, inaccuracy 0.4, blunder 0). Win rates
+have a 95% Wilson interval; every other interval is a 95% bootstrap percentile interval (2,000 resamples,
+matches resampled within each (ε, opponent) cell, seed 0). Run with the code of this change and `--workers
+12` on the laptop, 24 November 2026, in 7.5 minutes; `results.json` records both models' SHA-256.
+
+**Manipulation check.** More noise must make the proxy lose more, or the grades have nothing to track.
+Win rate of the proxy (wins in brackets per opponent):
+
+| ε | All opponents | vs `LogicAgent` | vs `RandomAgent` | vs v2 Shipped | vs v3 | Graded moves per match |
+|---|---|---|---|---|---|---|
+| 0 | 43.1% [39.7, 46.6] | 47.5% (95, 13 draws) | 87.0% (174) | 10.0% (20) | 28.0% (56) | 16.9 |
+| 0.25 | 36.1% [32.9, 39.5] | 43.0% (86, 2 draws) | 72.0% (144) | 9.0% (18) | 20.5% (41) | 18.9 |
+| 0.5 | 27.0% [24.0, 30.2] | 26.0% (52) | 68.0% (136) | 4.0% (8) | 10.0% (20) | 19.9 |
+| 0.75 | 22.4% [19.6, 25.4] | 21.5% (43) | 55.0% (110) | 8.0% (16) | 5.0% (10) | 21.3 |
+| 1 | 19.1% [16.5, 22.0] | 14.0% (28) | 51.5% (103) | 8.0% (16) | 3.0% (6) | 22.8 |
+
+Each cell is 200 matches. The win rate falls at every step, pooled and against `LogicAgent`, `RandomAgent`
+and v3; against the v2 Shipped model the proxy wins only 4–10% at every ε, so that column barely moves. 15 matches were drawn, leaving 3,985 decisive matches for the outcome metrics.
+
+**Coach metrics** (Report matches; thresholds as blunder / inaccuracy):
+
+| Coach | Thresholds | Stratified pair accuracy | Point-biserial r (pooled) | Spearman ρ (ε, match grade) | Move AUC, `LogicAgent` > random |
+|---|---|---|---|---|---|
+| v2 | fixed −0.20 / −0.10 | **72.1%** [70.0, 74.1] | +0.384 [0.358, 0.411] | −0.242 [−0.269, −0.215] | 0.504 [0.500, 0.508] |
+| v2 | calibrated −0.205 / −0.096 | **72.2%** [70.0, 74.2] | +0.384 [0.358, 0.410] | −0.244 [−0.272, −0.218] | 0.504 [0.500, 0.508] |
+| v3 | fixed −0.20 / −0.10 | 42.9% [40.7, 45.1] | −0.095 [−0.126, −0.064] | −0.230 [−0.257, −0.202] | 0.527 [0.524, 0.531] |
+| v3 | calibrated −0.144 / −0.040 | 43.9% [41.7, 46.3] | −0.073 [−0.104, −0.042] | −0.224 [−0.251, −0.196] | 0.532 [0.527, 0.536] |
+
+- *Stratified pair accuracy*: over every (won, lost) pair of matches with the same ε and the same opponent,
+  the share where the won match has the higher match grade (ties count half). 50% is chance.
+- *Point-biserial r*: correlation of match grade and win over all decisive matches, every ε and opponent
+  pooled; Fisher z interval, permutation p = 0.0001 for all four rows (the smallest value 10,000 shuffles
+  can give).
+- *Spearman ρ*: rank correlation of ε and match grade (dose response).
+- *Move AUC*: in matches with 0 < ε < 1 (23,582 `LogicAgent` and 24,507 random moves), the probability that
+  a `LogicAgent` move gets a higher grade than a random move (ties half).
+
+Mean match grade by ε with the calibrated thresholds: v2 0.634, 0.619, 0.607, 0.589, 0.592; v3 0.637,
+0.631, 0.618, 0.603, 0.596 (intervals about ±0.005). Pair accuracy at ε = 0 alone, per opponent (fixed /
+calibrated thresholds; decisive matches won / lost in brackets):
+
+| Coach | vs `LogicAgent` (95 / 92) | vs `RandomAgent` (174 / 26) | vs v2 Shipped (20 / 180) | vs v3 (56 / 144) |
+|---|---|---|---|---|
+| v2 | 60.9% / 60.2% | 76.3% / 77.0% | 66.7% / 66.6% | 71.3% / 71.9% |
+| v3 | 42.7% / 41.6% | 32.8% / 39.3% | 41.3% / 53.2% | 45.7% / 45.6% |
+
+These cells have no interval, and one side of a cell can be small (26 proxy losses against `RandomAgent`,
+20 proxy wins against v2), so read them as direction only.
+
+**Known groups without thresholds.** The same move-level comparison on the raw signals, matches with
+0 < ε < 1: ΔV gives an AUC of 0.496 [0.491, 0.501] for v2 and 0.531 [0.526, 0.536] for v3; the policy
+probability of the played move 0.492 for v2 and 0.521 for v3. The policy's own choice (a *best* grade) is
+4.6% of `LogicAgent` moves and 5.1% of random moves under v2, 6.4% and 5.0% under v3. (The policy
+probability and the *best* shares are computed from `moves.jsonl`, not stored in `results.json`.)
+
+How to read the result:
+
+- **The v2 Coach's grades separate won from lost matches.** Within one noise level and one opponent, the
+  match with the higher v2 grade is the won one in 72% of pairs, with the interval well above 50%, and the
+  mean match grade falls as ε rises. The stratified pair accuracy is the claim. The pooled r of +0.38 is
+  not: ε lowers both the grades and the win rate, so most of that correlation restates the manipulation
+  check rather than showing that the grades read the match.
+- **The v3 Coach's grades point the wrong way.** Its stratified pair accuracy is 43–44%, with the
+  interval below 50%: the higher-graded match is more often the lost one. Calibrated thresholds do not fix
+  this, because thresholds only move the grade boundaries; they cannot change how v3's ΔV orders the moves.
+- **Grades track the state of the match, not the quality of a single move.** A `LogicAgent` move and a
+  random move in the same matches get practically the same grades and ΔV (AUC 0.50 for v2, 0.53 for v3).
+  Bad play leads to bad positions, and in a bad position every move is graded lower; that is what links
+  match grade to ε and to the outcome.
+- **This design cannot show much per-move skill anyway** (a rough estimate). Going from ε = 0 to ε = 1
+  costs 24 points of win rate spread over about 19–23 graded moves per match, about 1–1.3 points of win
+  chance per random move, or about 0.02–0.026 on the V scale. The ΔV of a single move has a standard
+  deviation of about 0.20 (v2) and 0.21 (v3) on the Report moves, so the expected cost of one random move
+  is about a tenth of the noise in its grade, and even an accurate per-move grader would reach only a low
+  AUC here. The estimate assumes the cost is spread evenly over the moves.
+- **The product Coach keeps the v2 Shipped model with the fixed thresholds −0.20 / −0.10.** Calibration
+  reproduces them for v2 (−0.205 / −0.096) and moves none of its pooled metrics by more than 0.003, and
+  v3 is not an alternative. The proxy is `LogicAgent` plus random noise, not a human, so the numbers bound
+  what the grades can do for players like it; they are not a human-labelled benchmark.
+
+### Eval bar check
+
+Does the [Evaluation bar](#evaluation-bar) show who is winning, and is its win chance right?
+`cr-rl-eval-bar` (`cr_rl/experiments/eval_bar_check.py`) plays the design of the
+[Coach validation](#coach-validation) again (the Noisy proxy as player 0, ε ∈ {0, 0.25, 0.5, 0.75, 1}, player 1
+`LogicAgent`, `RandomAgent`, the v2 Shipped model or v3, the same seeding, so the same matches) without
+grading, and every 0.5 s (the Hint cadence) reads both Critics, v2 (`models/ppo_cr_best.zip`) and v3
+(`models/ppo_cr_v3.zip`). Signals per Critic:
+
+- *old bar*: V(s) from player 0's view, min-max stretched over the match so far, as the panel showed it
+  before ADR-0008;
+- *raw V0*: V(s) from player 0's view;
+- *A*: the Critic advantage, computed by `advantage()` in `cr_rl/coach/eval_bar.py`, the server's function.
+
+Two Critic-free baselines sit next to them: the *tower-HP difference* (player 0 − player 1) and *crowns, then
+HP* (the crown difference first, the tower-HP difference as the tiebreak).
+
+**Command.** `cr-rl-eval-bar --workers 12` plays the 100 Selection seeds (2,000 matches, used only to fit
+the map) and the 200 Report seeds (4,000 matches, every number below), runs the two symmetry checks, and
+writes `experiment_runs/eval_bar/results.json` (committed: settings, seed ranges, both models' SHA-256 and
+every number below), `traces.jsonl` (every match's samples, local) and the thesis figures in `figures/`
+(PDF and PNG, local). `cr-rl-eval-bar --plots-only` redraws the figures from `results.json` alone. A smoke
+run: `cr-rl-eval-bar --selection-seeds 2 --report-seeds 3 --epsilons 0 --lane-flip-matches 1 --output
+<scratch dir>`. Run with `--workers 12` on the laptop, 29 November 2026, in 14.4 minutes.
+
+Intervals are 95% bootstrap percentile intervals as in the Coach validation (2,000 resamples, matches
+resampled within each (ε, opponent) cell, seed 0). A checkpoint t uses the decisive Report matches still
+running at t (15 of the 4,000 are draws); *end* is each match's last sample. The matches are those of the
+Coach validation, so its manipulation check applies: the proxy wins 1,182 of them (29.6%), fewer as ε rises.
+
+**Who is winning.** Stratified pair accuracy: over every (won, lost) pair of matches with the same ε and
+opponent, the share where the won match has the higher signal at time t (ties half; 50% is chance):
+
+| t | Matches | Old bar v2 | Raw V0 v2 | A v2 | Old bar v3 | Raw V0 v3 | A v3 | Tower HP | Crowns, then HP |
+|---|---|---|---|---|---|---|---|---|---|
+| 15 s | 3,985 | 50.5% | 51.2% | **54.2%** [51.9, 56.6] | 52.1% | 54.1% | **55.5%** [53.2, 57.8] | 51.9% | 51.9% |
+| 30 s | 3,985 | 52.7% | 54.5% | **58.4%** [56.1, 60.6] | 57.6% | 60.2% | **61.3%** [59.2, 63.5] | 55.6% | 55.5% |
+| 60 s | 3,980 | 55.9% | 62.3% | 69.2% [67.2, 71.4] | 63.1% | 69.0% | 71.0% [69.1, 73.2] | 69.9% | 70.1% |
+| 120 s | 3,846 | 58.9% | 71.7% | 78.5% [76.5, 80.5] | 69.1% | 76.9% | 79.9% [77.9, 81.7] | 80.4% | 82.0% |
+| 180 s | 2,992 | 66.6% | 83.9% | 88.2% [86.5, 89.8] | 71.5% | 84.9% | 87.7% [86.0, 89.4] | 90.8% | 96.4% |
+| 210 s | 467 | 58.9% | 65.9% | 69.6% [62.9, 75.9] | 70.5% | 71.0% | 73.1% [67.1, 78.9] | 64.2% | 64.2% |
+| end | 3,985 | 69.6% | 90.9% | 93.9% [92.7, 95.1] | 80.2% | 93.4% | 94.7% [93.5, 95.8] | 97.6% | 100.0% |
+
+Paired differences in points (bootstrap of the difference), at 60 s / 120 s / end: A minus the old bar
+v2 +13.4 / +19.6 / +24.4, v3 +7.9 / +10.8 / +14.5; A minus raw V0 v2 +6.9 / +6.8 / +3.0, v3 +2.0 / +3.0 /
++1.2; all with intervals above 0. A minus tower HP: v2 −0.7 [−3.2, +1.9] / −1.9 [−3.7, −0.1] / −3.7, v3 +1.1
+[−0.9, +3.2] / −0.5 [−2.2, +1.2] / −3.0. A v3 minus A v2: +1.8 [−0.2, +3.9] / +1.4 [−0.3, +3.1] / +0.8
+[−0.3, +1.7]. Checkpoints 240 s and 270 s (255 and 136 matches) are in `results.json` only.
+
+**What A adds to the towers (increment test).** At each checkpoint a logistic regression predicts the win
+from the (ε, opponent) cell, the tower-HP difference and the crown difference (baseline), or from the same
+plus raw V0 or A; 5 folds by seed (seed mod 5), out-of-fold scores ranked within cells. Gain in pair
+accuracy over the baseline, in points:
+
+| t | Baseline | + raw V0 v2 | + A v2 | + raw V0 v3 | + A v3 | A over raw V0, v2 | A over raw V0, v3 |
+|---|---|---|---|---|---|---|---|
+| 30 s | 50.3% | +2.5 [+0.9, +4.0] | +6.3 [+4.1, +8.4] | +6.8 [+4.5, +9.0] | +8.7 [+6.4, +11.0] | +3.8 | +2.0 |
+| 60 s | 68.6% | +1.4 [+0.6, +2.3] | +3.7 [+2.4, +5.1] | +2.7 [+1.5, +3.9] | +3.8 [+2.5, +5.1] | +2.3 | +1.1 |
+| 90 s | 75.8% | +0.6 [+0.1, +1.2] | +1.8 [+1.0, +2.8] | +1.1 [+0.4, +1.9] | +1.4 [+0.6, +2.1] | +1.2 | +0.2 [−0.2, +0.7] |
+| 120 s | 81.3% | +1.1 [+0.6, +1.6] | +2.1 [+1.4, +2.8] | +1.4 [+0.8, +2.0] | +1.9 [+1.2, +2.6] | +1.0 | +0.5 |
+| 150 s | 87.8% | +1.5 [+0.9, +2.1] | +2.6 [+1.9, +3.4] | +1.6 [+1.0, +2.2] | +2.7 [+2.0, +3.4] | +1.1 | +1.1 |
+| 180 s | 95.5% | +1.3 [+0.8, +1.9] | +1.7 [+1.1, +2.2] | +0.7 [+0.3, +1.2] | +1.2 [+0.6, +1.7] | +0.4 | +0.4 |
+
+Every gain of A has its interval above 0; so has every "A over raw V0" gain except v3 at 90 s.
+
+**Map and calibration.** Each map is a logistic regression (Newton-Raphson, ridge 10⁻³) fitted on the
+Selection matches, a sample every 5 s of the 1,989 decisive ones (71,490 samples, 30.6% from won matches), and
+measured on the Report checkpoints 15–270 s of the 3,985 decisive Report matches (27,154 samples). ECE is the
+expected calibration error over 10 equal-width bins; the Brier score of always predicting the base rate is
+0.209:
+
+| Map | Fitted | Brier | ECE | Log loss |
+|---|---|---|---|---|
+| σ(k·A), v3 (**the bar**) | k = 1.676 | 0.1715 [0.1681, 0.1752] | 0.072 [0.061, 0.082] | 0.517 |
+| σ(k·A), v2 | k = 1.910 | 0.1893 [0.1862, 0.1923] | 0.149 [0.139, 0.160] | 0.558 |
+| σ(b + k·A), v3 | b = −0.417, k = 1.506 | 0.1650 [0.1611, 0.1692] | 0.012 [0.009, 0.020] | 0.500 |
+| σ(b + k·A), v2 | b = −0.824, k = 1.904 | 0.1633 [0.1591, 0.1678] | 0.015 [0.013, 0.022] | 0.497 |
+| σ(b + b_t·τ + (k + k_t·τ)·A), v3, τ = min(t, 270 s) / 180 s | 4 coefficients | 0.1601 | 0.012 | 0.488 |
+| σ(b + k·V0), raw V0 v3 | b = −0.831, k = 2.280 | 0.1697 | 0.014 | 0.511 |
+| σ(k·HP / 10,000), tower HP | k = 6.214 | 0.1858 | 0.139 | 0.544 |
+| old bar v2, read as a probability | none | 0.2799 [0.2761, 0.2839] | 0.208 | 1.199 |
+| old bar v3, read as a probability | none | 0.2652 [0.2612, 0.2691] | 0.223 | 1.146 |
+| base rate of the Selection matches | p = 0.306 | 0.2092 | 0.008 | 0.609 |
+
+**Start, antisymmetry and lane flip.** On the fresh board A is +0.001 (v2) and +0.000 (v3) on average (sd
+0.16 and 0.24), one value per seed whatever ε and the opponent, and exactly 0 when player 1's hand and
+queue are set to player 0's; raw V0 there is +0.595 (v2) and −0.040 (v3). Over the first 5 s A averages
++0.009 (v2) and −0.154 (v3), raw V0 +0.637 and −0.102. On 31 boards of 4 Report matches with the players'
+roles swapped (owners, y, hands, queues, elixir and play history exchanged), player 0's observation equals
+player 1's of the original exactly, and A(swapped) + A = 0 exactly for both Critics. Mirroring the board in x
+(troops to the other lane, princess towers' HP exchanged) changes A by 0.32 (v2) and 0.36 (v3) on average
+(95th percentile 0.95 and 1.00) on 357 boards of 20 random Report matches, against a standard deviation of A
+of 0.72 and 0.80 on the same boards.
+
+How to read the result:
+
+- **The old bar barely told who was winning.** Its pair accuracy up to 3:00 is 50–67% for v2, below
+  tower HP at every checkpoint from 30 s, and 52–74% for v3; read as a probability it is worse than always
+  saying "31%" (Brier 0.28 and 0.27 against 0.21). Stretching V(s) between the match's lowest and highest value throws away its
+  level; raw V0 already does better.
+- **A is the best Critic signal.** It is above raw V0 of the same Critic at every checkpoint and, from
+  60 s on, above the old bar by 8–24 points. v3's A is ahead of v2's early in the match (61.3% against 58.4% at 30 s), but the
+  difference has its interval across 0 from 60 s on; v3 is the bar's Critic because its σ(k·A) is the
+  better calibrated (ECE 0.072 against 0.149).
+- **A tracks the towers and adds to them.** At 15 and 30 s A is 2–6 points ahead of the tower-HP
+  difference; from 60 s to 2:00 it is within 2 points of it; from 3:00 on tower HP is 3–4 points ahead, and the crown count more, since crowns decide the
+  match. Yet the increment test shows A carries information the towers do not: +6 to +9 points
+  at 30 s, when the towers are still nearly full, and 1–4 points later. The bar is useful earliest, when
+  tower HP says least.
+- **The bar's 50% is "equal", not "a coin flip for this player".** The map has no intercept so that A = 0
+  shows the middle of the bar. The proxy wins only about 30% of these matches, so σ(k·A) predicts the proxy's
+  win too often (ECE 0.072); an intercept would fix that (ECE 0.012), but then an equal position would show
+  40%. The bar keeps the symmetric map; the calibration numbers hold for this proxy, not for every player.
+- **A is antisymmetric and starts at 0; raw V is neither.** That is what makes it a bar: raw V0 starts at
+  +0.6 for v2 and around −0.1 for v3. v3's A dips to about −0.15 in the first seconds (it reacts to the
+  opening plays), so the bar is not exactly at the middle during the first 5 s.
+
+Limits: the proxy is `LogicAgent` plus random noise, not a human, and its opponents are bots and the two
+models; the calibration is that of this population (base rate 31%). The Critics are not left-right
+symmetric, so A depends on the observation convention (the P1 view mirrors y only); the bar uses the
+convention the models were trained with. k belongs to the current `models/ppo_cr_v3.zip`; another v3 file
+needs a new fit. The overtime checkpoints rest on few matches (467 at 210 s).
 
 ## Known limitations
 
@@ -942,10 +1212,14 @@ Facts about the current code and the v2 results that limit what they show:
   Reference pool of learned models and `LogicAgent` (ADR-0007), but its target still asks for about
   90% against `LogicAgent`, which no model with self-play training reaches (see [v3 model](#v3-model)).
 - **The Coach depends on the Shipped model's value function.** The Coach thresholds are tuned to the v2
-  Shipped model; graded by v3, a proxy's move quality no longer tracks the outcome, so a stronger
-  opponent model is not automatically a better Coach model.
+  Shipped model; graded by v3, won matches rank below lost ones more often than not, with or without
+  calibrated thresholds, so a stronger opponent model is not automatically a better Coach model (see
+  [Coach validation](#coach-validation)).
+- **Move grades reflect the position more than the move.** In the Coach validation, `LogicAgent` moves
+  and random moves get the same grades (AUC about 0.50); the grades separate won from lost matches, not
+  good from bad single moves.
 - **No human evaluation.** Every reported number is against scripted bots or other models; the
-  Coach's grades are checked on a `LogicAgent` proxy, not on human-labelled moves.
+  Coach's grades are checked on the Noisy proxy (a noisy `LogicAgent`), not on human-labelled moves.
 
 ## Change log
 
@@ -977,3 +1251,6 @@ Facts about the current code and the v2 results that limit what they show:
 | 2026-10-26 | v3 plan driver (#79, ADR-0007): `cr-rl-v3` runs two generations of Exploiter + self-play fine-tuning per seed from the v2 Final models, selects generation-2 checkpoints by the reference pool, evaluates on the Report seeds, ships only if the target is met and runs the Arrows experiment. The Model catalogue gains `v2-shipped` (`models/ppo_cr_v2_shipped.zip`); its default entry is now `shipped`. `cr-rl-results` shows the target verdict and Exploiter records. Observation and action layout unchanged. |
 | 2026-10-26 | Model picker (#69): the Model catalogue (`v2-shipped`, `v2-self-play`) lets the player choose the RL Opponent's model; `GET /api/models` lists the catalogue without file paths, `POST /api/sessions` takes a catalogue `model` id, each model is loaded once at startup, and `/api/health` reports `shipped_model_available` instead of a file path. The Coach and `cr-rl-final` keep the Shipped model. `models/ppo_cr_self_play.zip` is the full-seed0 1M final model, evaluated on the Report seeds. Observation and action layout unchanged. |
 | 2026-10-29 | v3 results (#80, ADR-0007 Outcome): the v3 run missed the target (73.5% vs `LogicAgent`, 78.0% head-to-head vs the v2 Shipped model), so the v2 Shipped model stays the Shipped model and the Coach's model; the v3 Selected model joins the Model catalogue as `v3` (`models/ppo_cr_v3.zip`). The v3 results, Reference pool scores, Exploiter records and both Arrows results are committed; `cr-rl-results` skips a `results.json` that is not a run plan's (the Arrows experiment's). Observation and action layout unchanged. |
+| 2026-11-24 | Coach validation redesigned (see [Coach validation](#coach-validation)): `cr-rl-coach-validate` grades a Noisy proxy, `LogicAgent` with random plays (ε ∈ {0, 0.25, 0.5, 0.75, 1}) against `LogicAgent`, `RandomAgent`, v2 and v3 with both Coach models, calibrates each model's thresholds on the Selection seeds (ΔV quantiles 0.10 / 0.25) and measures on the Report seeds; it writes `experiment_runs/coach_validation/results.json` (committed) and `moves.jsonl` (local) instead of `models/stats/coach_validation.json`, which stays as the historical v2 measurement. `GradeThresholds` and `classify_grade()` added; the product Coach keeps the v2 Shipped model and the fixed thresholds −0.20 / −0.10. Observation and action layout unchanged. |
+| 2026-11-29 | [Evaluation bar](#evaluation-bar) (ADR-0008): the bar shows the win chance σ(1.676 · A) of the v3 Critic advantage A = V(player) − V(opponent) instead of the Coach model's V(s) min-max stretched over the match; the Hint carries `advantage` and `win_prob`, the panel shows A as a signed number, and `/api/health` reports `eval_bar_available`. Hints, grades and Key moments are unchanged. Observation and action layout unchanged. |
+| 2026-11-29 | [Eval bar check](#eval-bar-check): `cr-rl-eval-bar` plays the Coach validation's design (Selection and Report seeds) reading both Critics every 0.5 s and compares the old bar, raw V0, the Critic advantage A and tower HP (pair accuracy over time, increment over tower HP and crowns, start, role-swap and lane-flip checks), fits the map σ(k·A) on the Selection seeds (k = 1.676 for v3, `EVAL_BAR_SLOPE`) and measures its calibration on the Report seeds; writes `experiment_runs/eval_bar/results.json` (committed) and the thesis figures (`--plots-only`). `cr_rl.stats.metrics` gains `StratifiedPairs`, `fit_logistic` and the reliability helpers. Observation and action layout unchanged. |

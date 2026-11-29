@@ -24,6 +24,7 @@ from cr_rl.coach.evaluator import CoachEngine, decode_action
 from cr_rl.coach.inference import PolicyInspector
 from cr_rl.game.board import MAX_TOWER_HP_PER_PLAYER, Board
 from cr_rl.paths import EXPERIMENT_RUNS_DIR
+from cr_rl.stats.metrics import pearson
 
 RUN_DIR = EXPERIMENT_RUNS_DIR / "coach_accuracy"
 
@@ -99,13 +100,9 @@ def top_action_accuracy(state_rows: Iterable[list[dict]]) -> dict:
 
 def pearson_correlation(rows: Iterable[dict]) -> float | None:
     items = list(rows)
-    if len(items) < 2:
-        return None
     scores = np.asarray([float(row["grade_score"]) for row in items], dtype=float)
     outcomes = np.asarray([float(row["hp_outcome"]) for row in items], dtype=float)
-    if scores.std() == 0 or outcomes.std() == 0:
-        return None
-    return float(np.corrcoef(scores, outcomes)[0, 1])
+    return pearson(scores, outcomes)
 
 
 def tower_hp(board: Board, player: int) -> float:

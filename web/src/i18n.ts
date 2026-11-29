@@ -18,6 +18,7 @@ export const STRINGS = {
     coach: "Trener",
     coach_waiting: "Analizuję planszę…",
     eval_bar: "Ocena pozycji",
+    eval_bar_tooltip: "Przewaga według krytyka; 0 = równo, pasek = szacowana szansa wygranej",
     key_moments: "Kluczowe momenty",
     no_key_moments: "Brak — gra toczy się spokojnie.",
     pause: "Pauza",
@@ -104,6 +105,7 @@ export const STRINGS = {
     coach: "Coach",
     coach_waiting: "Analyzing the board…",
     eval_bar: "Position eval",
+    eval_bar_tooltip: "Advantage of the critic; 0 = equal, bar = estimated win chance",
     key_moments: "Key moments",
     no_key_moments: "None — the game is quiet.",
     pause: "Pause",
@@ -240,6 +242,14 @@ export function zoneLabel(zone: number | null | undefined, lang: Lang): string {
 
 export function signed(value: number): string {
   return (value >= 0 ? "+" : "") + value.toFixed(2);
+}
+
+/** Signed advantage like a chess engine ("+0.80" / "−1.20"), with the locale's decimal separator. */
+export function formatAdvantage(value: number, lang: Lang): string {
+  const magnitude = Math.abs(value);
+  const digits = new Intl.NumberFormat(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const sign = magnitude < 0.005 ? "" : value > 0 ? "+" : "−";
+  return sign + digits.format(magnitude);
 }
 
 export function formatTime(seconds: number): string {

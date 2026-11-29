@@ -55,8 +55,8 @@ clash_royale_rl_agent/
 ├── tests/             # pytest tests
 ├── scripts/           # development utilities
 ├── docs/              # project docs and thesis material (docs/thesis)
-├── models/            # models (gitignored); stats/coach_validation.json is committed
-├── experiment_runs/   # training runs (gitignored); each plan's results.json is committed
+├── models/            # models (gitignored); stats/coach_validation.json (historical Coach check) is committed
+├── experiment_runs/   # training runs (gitignored); each plan's, coach_validation/ and eval_bar/ results.json are committed
 └── pyproject.toml      # package and cr-rl-* commands
 ```
 

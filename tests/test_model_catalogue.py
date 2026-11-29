@@ -65,6 +65,21 @@ class TestCatalogueEndpoint:
 
         assert availability == {DEFAULT_MODEL_ID: True, V2_SHIPPED_ID: True, SELF_PLAY_ID: False, V3_ID: True}
 
+    def test_the_eval_bar_reads_the_catalogue_v3_model(self, client):
+        sessions = client.app.state.sessions
+        coach = client.post("/api/sessions", json={"mode": "coach", "seed": 1}).json()
+
+        assert sessions.bar_inspector.model is sessions.catalogue.model(V3_ID) is not None
+        assert sessions.get(coach["session_id"])._bar_inspector is sessions.bar_inspector
+        assert client.get("/api/health").json()["eval_bar_available"] is True
+
+    def test_the_eval_bar_is_off_without_the_v3_model(self, models_dir):
+        (models_dir / V3_FILE).unlink()
+        inspector = PolicyInspector(models_dir / SHIPPED_FILE)
+        with TestClient(create_app(inspector, models_dir=models_dir)) as client:
+            assert client.get("/api/health").json()["eval_bar_available"] is False
+            assert client.post("/api/sessions", json={"mode": "coach"}).status_code == 200
+
     def test_health_reports_no_file_path(self, client):
         body = client.get("/api/health").json()
 

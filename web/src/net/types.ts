@@ -124,6 +124,8 @@ export interface Hint {
   top: HintTop[];
   source: string;
   aim?: [number, number] | null; // where the move lands now (a push zone's target moves)
+  advantage?: number | null; // evaluation bar: the v3 critic's V(you) − V(opponent); 0 = equal
+  win_prob?: number | null; // evaluation bar: estimated win chance σ(k · advantage)
 }
 
 export type Grade = "best" | "good" | "inaccuracy" | "blunder" | "unknown";
