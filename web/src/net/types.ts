@@ -146,13 +146,13 @@ export interface Feedback {
 export interface KeyMoment {
   type: "key_moment";
   time: number;
-  delta_value: number;
+  swing: number; // change of the evaluation bar's win chance since the previous Hint
   note: string;
 }
 
 export interface EvaluationSample {
   time: number;
-  value: number; // the policy's value estimate from the player's side
+  win_prob: number; // the evaluation bar's win chance for the player, 0–1
 }
 
 export interface MoveLogEntry {
@@ -178,8 +178,8 @@ export interface MatchEndDetail {
   moves: number;
   mean_score?: number | null;
   grade_counts: Record<string, number>;
-  key_moments: Array<{ time: number; delta_value: number; value: number; note: string }>;
-  evaluation: EvaluationSample[]; // empty without a trained model
+  key_moments: Array<Omit<KeyMoment, "type"> & { win_prob: number }>;
+  evaluation: EvaluationSample[]; // empty without the v3 model (no evaluation bar)
   move_log: MoveLogEntry[];
   strongest: number[]; // move_log indices
   weakest: number[];

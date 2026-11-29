@@ -1,4 +1,4 @@
-"""Evaluation bar — the Critic advantage and its win probability (ADR-0008)."""
+"""Evaluation bar — the Critic advantage, its win probability and Key moments (ADR-0008)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import math
 
 import pytest
 
-from cr_rl.coach.eval_bar import EVAL_BAR_SLOPE, advantage, win_probability
+from cr_rl.coach.eval_bar import EVAL_BAR_SLOPE, KEY_MOMENT_SWING, KeyMomentTracker, advantage, win_probability
 from cr_rl.coach.inference import PolicyInspector
 from scenario import new_board, place_unit
 
@@ -52,3 +52,54 @@ def test_advantage_is_antisymmetric_on_a_board(inspector):
 
 def test_advantage_is_none_without_a_model():
     assert advantage(PolicyInspector(model_path=None), new_board(), 0) is None
+
+
+class TestKeyMoments:
+    def test_a_swing_of_the_threshold_is_a_key_moment(self):
+        assert KEY_MOMENT_SWING == 0.115
+        tracker = KeyMomentTracker()
+        assert tracker.update(1.0, 0.50) is None  # the first sample has nothing to compare with
+        moment = tracker.update(1.5, 0.62)
+
+        assert moment is not None
+        assert (moment.time, moment.win_prob) == (1.5, 0.62)
+        assert moment.swing == pytest.approx(0.12)
+        assert tracker.moments == [moment]
+
+    def test_the_threshold_is_inclusive(self):
+        tracker = KeyMomentTracker(threshold=0.25)
+        tracker.update(1.0, 0.5)
+        assert tracker.update(1.5, 0.25) is not None  # a swing of exactly the threshold
+
+    def test_a_swing_below_the_threshold_is_not(self):
+        tracker = KeyMomentTracker()
+        for time_s, win_prob in ((1.0, 0.50), (1.5, 0.61), (2.0, 0.50), (2.5, 0.40)):
+            assert tracker.update(time_s, win_prob) is None
+        assert tracker.moments == []
+
+    @pytest.mark.parametrize(
+        ("lang", "after", "note"),
+        [
+            ("en", 0.68, "Position improved (+18 pts)"),
+            ("en", 0.32, "Position worsened (−18 pts)"),
+            ("pl", 0.68, "Pozycja się poprawiła (+18 pkt)"),
+            ("pl", 0.32, "Pozycja się pogorszyła (−18 pkt)"),
+        ],
+    )
+    def test_the_note_states_the_swing_in_points_of_win_chance(self, lang, after, note):
+        tracker = KeyMomentTracker(lang=lang)
+        tracker.update(1.0, 0.50)
+        assert tracker.update(1.5, after).note == note
+
+    def test_samples_without_a_win_chance_are_skipped(self):
+        tracker = KeyMomentTracker()
+        assert tracker.update(1.0, None) is None
+        assert tracker.update(1.5, 0.9) is None  # the first real sample
+
+    def test_reset_forgets_the_match(self):
+        tracker = KeyMomentTracker()
+        tracker.update(1.0, 0.2)
+        tracker.update(1.5, 0.8)
+        tracker.reset()
+        assert tracker.moments == []
+        assert tracker.update(2.0, 0.2) is None

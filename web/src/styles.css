@@ -1095,9 +1095,16 @@ img.next-card-art {
   height: auto;
 }
 
-.eval-zero {
+.eval-even {
   stroke: #2c3a63;
   stroke-dasharray: 3 3;
+}
+
+.eval-axis {
+  fill: var(--muted);
+  font-size: 8px;
+  text-anchor: end;
+  dominant-baseline: middle;
 }
 
 .eval-line {

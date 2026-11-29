@@ -56,21 +56,23 @@ export function CoachPanel({ store, lang, strings }: Props) {
         </div>
       )}
 
-      <div className="key-moments">
-        <div className="eval-label">{strings.key_moments}</div>
-        {store.keyMoments.length === 0 ? (
-          <div className="coach-hint-reason">{strings.no_key_moments}</div>
-        ) : (
-          <ul>
-            {[...store.keyMoments].reverse().map((moment, i) => (
-              <li key={i} className={moment.delta_value >= 0 ? "km-good" : "km-bad"}>
-                {formatTime(moment.time)} — {moment.note} ({moment.delta_value >= 0 ? "+" : ""}
-                {moment.delta_value.toFixed(3)})
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      {winProb != null && (
+        // Key moments are swings of the bar's win chance, so they are hidden with the bar
+        <div className="key-moments">
+          <div className="eval-label">{strings.key_moments}</div>
+          {store.keyMoments.length === 0 ? (
+            <div className="coach-hint-reason">{strings.no_key_moments}</div>
+          ) : (
+            <ul>
+              {[...store.keyMoments].reverse().map((moment, i) => (
+                <li key={i} className={moment.swing >= 0 ? "km-good" : "km-bad"}>
+                  {formatTime(moment.time)} — {moment.note}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </aside>
   );
 }

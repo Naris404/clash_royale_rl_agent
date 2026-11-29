@@ -1,4 +1,4 @@
-"""CoachEngine — move suggestions, player-play grading, key moments.
+"""CoachEngine — move suggestions and player-play grading.
 
 With a trained network (PolicyInspector) it uses the policy distribution and V(s);
 without a model it falls back to LogicAgent heuristics (the coach always works).
@@ -39,9 +39,8 @@ GRADE_SCORE = {
 # 10 points of win chance. Measured with `cr-rl-coach-validate` (see docs/rl-agent.md, Results).
 BLUNDER_DELTA_V = -0.20
 INACCURACY_DELTA_V = -0.10
-KEY_MOMENT_DELTA_V = 0.20
 
-HINT_EVERY_TICKS = 5  # a hint (and a Key moment check) every 0.5 s at 10 Hz
+HINT_EVERY_TICKS = 5  # a Hint (and an evaluation sample) every 0.5 s at 10 Hz
 
 
 @dataclass(frozen=True)
@@ -137,44 +136,6 @@ class MoveGrade:
     best_zone: Optional[int]
     best_prob: Optional[float]
     reason: str
-
-
-@dataclass
-class KeyMoment:
-    time: float
-    delta_value: float
-    value: float
-    note: str
-
-
-class KeyMomentTracker:
-    """Detects large V(s) swings — for the match's key-moment log."""
-
-    def __init__(self, threshold: float = KEY_MOMENT_DELTA_V, lang: str = "en"):
-        self.threshold = threshold
-        self.lang = lang
-        self._prev: Optional[float] = None
-        self.moments: list[KeyMoment] = []
-
-    def update(self, time_s: float, value: Optional[float]) -> Optional[KeyMoment]:
-        if value is None:
-            return None
-        moment = None
-        if self._prev is not None:
-            delta = value - self._prev
-            if abs(delta) >= self.threshold:
-                if self.lang == "en":
-                    note = "Position improved" if delta > 0 else "Position worsened"
-                else:
-                    note = "Pozycja się poprawiła" if delta > 0 else "Pozycja się pogorszyła"
-                moment = KeyMoment(time=time_s, delta_value=delta, value=value, note=note)
-                self.moments.append(moment)
-        self._prev = value
-        return moment
-
-    def reset(self) -> None:
-        self._prev = None
-        self.moments.clear()
 
 
 class CoachEngine:

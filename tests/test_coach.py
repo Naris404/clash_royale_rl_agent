@@ -1,4 +1,4 @@
-"""CoachEngine tests — suggestions, play grading, key moments, fallback."""
+"""CoachEngine tests — suggestions, play grading, fallback."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from cr_rl.coach.evaluator import (
     INACCURACY_DELTA_V,
     CoachEngine,
     GradeThresholds,
-    KeyMomentTracker,
     classify_grade,
     decode_action,
     encode_action,
@@ -241,12 +240,6 @@ class TestOutcomeScaleGrading:
         set_hand(board, 0, ["Knight", "Giant", "Cannon", "Musketeer"])
         assert coach.grade_move(board, "Knight", *_zone_xy(0), player=0).grade == GRADE_BLUNDER
 
-    def test_key_moments_need_a_swing_of_a_fifth_of_the_outcome_scale(self):
-        tracker = KeyMomentTracker()
-        tracker.update(1.0, 0.0)
-        assert tracker.update(1.5, 0.15) is None
-        assert tracker.update(2.0, 0.40) is not None
-
 
 class TestClassifyGrade:
     @pytest.mark.parametrize(
@@ -270,26 +263,3 @@ class TestClassifyGrade:
     def test_blunder_must_be_below_inaccuracy(self, blunder, inaccuracy):
         with pytest.raises(ValueError, match="below"):
             GradeThresholds(blunder=blunder, inaccuracy=inaccuracy)
-
-
-class TestKeyMoments:
-    def test_flags_large_swings_only(self):
-        tracker = KeyMomentTracker(threshold=0.01)
-        assert tracker.update(1.0, 0.10) is None  # first value
-        assert tracker.update(2.0, 0.105) is None  # small change
-        moment = tracker.update(3.0, 0.20)  # large jump
-        assert moment is not None
-        assert moment.delta_value == pytest.approx(0.095)
-        assert len(tracker.moments) == 1
-
-    def test_ignores_none_values(self):
-        tracker = KeyMomentTracker()
-        assert tracker.update(1.0, None) is None
-        assert tracker.update(2.0, 0.5) is None
-
-    def test_reset(self):
-        tracker = KeyMomentTracker()
-        tracker.update(1.0, 0.1)
-        tracker.update(2.0, 0.5)
-        tracker.reset()
-        assert not tracker.moments

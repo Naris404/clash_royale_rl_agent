@@ -105,7 +105,7 @@ export function SummaryModal({ detail, strings, lang, onRematch, onMenu }: Props
             <h3>{strings.key_moments}</h3>
             <ul>
               {detail.key_moments.map((km, i) => (
-                <li key={i} className={km.delta_value >= 0 ? "km-good" : "km-bad"}>
+                <li key={i} className={km.swing >= 0 ? "km-good" : "km-bad"}>
                   {formatTime(km.time)} — {km.note}
                 </li>
               ))}
