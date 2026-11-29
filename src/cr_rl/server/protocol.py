@@ -163,7 +163,7 @@ class FeedbackMsg(BaseModel):
 class KeyMomentMsg(BaseModel):
     type: Literal["key_moment"] = "key_moment"
     time: float
-    delta_value: float
+    swing: float  # change of the evaluation bar's win chance since the previous Hint
     note: str
 
 

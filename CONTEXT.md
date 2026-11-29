@@ -115,7 +115,8 @@ A proactive coach suggestion for the next move.
 _Avoid_: tip, recommendation
 
 **Key moment**:
-A large evaluation swing surfaced to the player.
+A large swing of the evaluation bar's win chance between two Hints, surfaced to the player:
+live in Coach mode and in the Match review in every mode (ADR-0008).
 _Avoid_: highlight, turning point
 
 **Critic advantage**:
@@ -125,8 +126,9 @@ as a signed number and, mapped to an estimated win chance, as the bar's fill (AD
 _Avoid_: eval, score, value (that is V(s) from one side)
 
 **Match review**:
-The post-match screen and its data: the result, and every move the player made with its grade,
-the evaluation before and after, and the agent's move from the same position.
+The post-match screen and its data: the result, the evaluation bar's win chance over the match
+with its Key moments, and every move the player made with its grade, the Coach's evaluation before
+and after, and the agent's move from the same position.
 _Avoid_: summary, game report
 
 **Noisy proxy**:

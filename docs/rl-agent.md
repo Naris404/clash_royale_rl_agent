@@ -279,8 +279,9 @@ it ended, so a step spanning several ticks pays the net change.
   potentials already give a dense signal and those terms are not potential-based.
   Ablations are judged by win rate, not shaped return.
 
-The Coach grades moves and flags Key moments on this outcome scale; its thresholds are
-in [Coach thresholds](#coach-thresholds).
+The Coach grades moves on this outcome scale; Key moments follow the evaluation bar's win chance
+instead (see [Evaluation bar](#evaluation-bar)). The thresholds of both are in
+[Coach thresholds](#coach-thresholds).
 
 ## Network architecture
 
@@ -668,13 +669,24 @@ A = V(s from the player's view) − V(s from the opponent's view), and the win c
 with k = `EVAL_BAR_SLOPE` = 1.676 (`cr_rl/coach/eval_bar.py`), fitted by `cr-rl-eval-bar` on the
 Selection seeds as a logistic regression without intercept, so A = 0 maps to 50%. A is antisymmetric:
 swapping the players negates it. The Hint message carries `advantage` and `win_prob` next to `value`
-(V(s) of the Coach's model, which the Key moments and the Match review's evaluation still use).
+(V(s) of the Coach's model, the model whose ΔV grades the moves).
 
 The bar's fill is p, anchored at the middle (0.5 = empty, green above for the player, red below), with
 no per-match rescaling; under it the panel shows A as a signed number like a chess engine (`+0.80`,
 `−1.20`; a decimal comma in Polish). The server reuses the catalogue's loaded `v3` model. Without
 `models/ppo_cr_v3.zip` the Hint has no bar fields, `GET /api/health` reports `eval_bar_available: false`
 and the panel hides the bar. k belongs to the current v3 file; replacing it means refitting k.
+
+**Key moments and the Match review follow the bar.** The server samples p every 0.5 s in every mode,
+not only in Coach mode. A Key moment is a swing of p between two samples of at least `KEY_MOMENT_SWING`
+= 0.115 (11.5 points of win chance, `cr_rl/coach/eval_bar.py`, measured in
+[Coach thresholds](#coach-thresholds)); its note states the swing in points, e.g. "Position improved
+(+18 pts)". Coach mode sends each Key moment live (`key_moment` with `swing` and `note`); every mode lists
+the five largest in the Match review (`time`, `swing`, `win_prob`, `note`). The review's evaluation graph
+plots the same samples (`evaluation`: `time`, `win_prob`) on a 0–100% axis with a dashed line at 50%,
+and puts each move's dot on that line at the move's time. The moves' grades and ΔV still come from the
+Coach's model. Without the v3 model there are no samples: no Key moments, no graph (the review says the
+graph needs the v3 model), and the panel hides its Key moments with the bar.
 
 The bar used to stretch V(s) of the Coach's model between the lowest and highest value seen so far in
 the match. Over 4,000 measured matches that bar predicted the winner barely better than chance and was
@@ -834,14 +846,16 @@ How to read the result:
 #### Coach thresholds
 
 V(s) is on the outcome scale (V ≈ 2 · P(win) − 1 at the start of the match, so a drop of 0.2 is about
-10 points of win chance). The Coach grades a player's move by the value change ΔV it causes and
-flags a Key moment when V moves by at least the threshold between two Hints (every 0.5 s):
+10 points of win chance). The Coach grades a player's move by the value change ΔV it causes. It used
+to flag a Key moment when V moved by at least a threshold between two Hints (every 0.5 s); Key moments
+now follow the evaluation bar's win chance instead (see [Key-moment threshold](#key-moment-threshold)
+below):
 
 | Constant | env-v1 (tower-HP scale) | v2 |
 |---|---|---|
 | `BLUNDER_DELTA_V` | −0.02 | **−0.20** |
 | `INACCURACY_DELTA_V` | −0.005 | **−0.10** |
-| `KEY_MOMENT_DELTA_V` | 0.01 | **0.20** |
+| `KEY_MOMENT_DELTA_V` | 0.01 | 0.20, replaced by `KEY_MOMENT_SWING` = **0.115** on the win-chance scale |
 | `BLUNDER_PROB` / `INACCURACY_PROB` | 0.05 / 0.20 | removed |
 
 A move the policy would play itself is still *best*. The policy-probability cutoffs are removed: the v2
@@ -855,8 +869,7 @@ default, the fixed v2 values −0.20 / −0.10.
 (`models/stats/coach_validation.json`, committed as a historical record; the current code no longer
 writes or reads it). There ΔV of a move had p5 −0.275, p20 −0.127, median −0.002 and p95 +0.269, so
 −0.20 / −0.10 sit between p5 and p20. The V swing between Hints had median 0.007 and p95 0.158, which
-gives about 12.7 Key moments per match with the 0.20 threshold instead of about 160 with the old one;
-`KEY_MOMENT_DELTA_V` has not been measured again since.
+gave about 12.7 Key moments per match with the 0.20 threshold instead of about 160 with the old one.
 
 **Calibrated thresholds.** [Coach validation](#coach-validation) gives each Coach model its own
 thresholds: the 0.10 and 0.25 quantiles of ΔV over the Noisy proxy's moves at ε = 0 (pure
@@ -885,6 +898,28 @@ are the full design; the flags exist for smaller or other runs:
 
 A smoke run, written outside the repo:
 `cr-rl-coach-validate --calibration-seeds 3 --report-seeds 4 --epsilons 0 0.5 1 --output <scratch dir>`.
+
+##### Key-moment threshold
+
+`KEY_MOMENT_SWING` = 0.115 is a swing of the evaluation bar's win chance p = σ(1.676 · A) between two
+Hints. It is set from the between-Hint swings |Δp| in the [Eval bar check](#eval-bar-check) traces
+(`experiment_runs/eval_bar/traces.jsonl`, v3's A, only the samples on the 0.5 s Hint cadence, as the
+server takes them). The rule: on a 0.005 grid, the threshold whose mean number of Key moments per match
+over the 2,000 Selection matches is closest to the old 12.7. That is 0.115, with 12.0 per match (0.110
+gives 13.0, 0.120 gives 11.1). On the 4,000 Report matches it gives 12.2 per match (median 11, p10 2,
+p90 23); |Δp| there has median 0.005, p90 0.053, p95 0.090 and p99 0.201. Key moments per Report match,
+new rule against the old one (v2's V, a swing of at least 0.20) on the same matches:
+
+| Player 1 | `LogicAgent` | `RandomAgent` | v2 | v3 | All |
+|---|---|---|---|---|---|
+| Win chance, swing ≥ 0.115 | 15.8 | 15.7 | 7.8 | 9.6 | 12.2 |
+| Old: v2's V, swing ≥ 0.20 | 16.4 | 16.0 | 23.3 | 21.2 | 19.2 |
+
+The new rate barely depends on the proxy's noise (11.5 at ε = 0 to 12.5 at ε = 1). The old 12.7 was
+measured with `LogicAgent` against `LogicAgent`; the same matchup here (ε = 0 against `LogicAgent`)
+gives 12.8 with the old rule, so the traces reproduce it, and 15.6 with the new one. Over the whole
+design the new rule flags fewer moments than the old, mostly against the RL opponents, where v2's V
+swings most.
 
 ### v3 model
 
@@ -1253,4 +1288,5 @@ Facts about the current code and the v2 results that limit what they show:
 | 2026-10-29 | v3 results (#80, ADR-0007 Outcome): the v3 run missed the target (73.5% vs `LogicAgent`, 78.0% head-to-head vs the v2 Shipped model), so the v2 Shipped model stays the Shipped model and the Coach's model; the v3 Selected model joins the Model catalogue as `v3` (`models/ppo_cr_v3.zip`). The v3 results, Reference pool scores, Exploiter records and both Arrows results are committed; `cr-rl-results` skips a `results.json` that is not a run plan's (the Arrows experiment's). Observation and action layout unchanged. |
 | 2026-11-24 | Coach validation redesigned (see [Coach validation](#coach-validation)): `cr-rl-coach-validate` grades a Noisy proxy, `LogicAgent` with random plays (ε ∈ {0, 0.25, 0.5, 0.75, 1}) against `LogicAgent`, `RandomAgent`, v2 and v3 with both Coach models, calibrates each model's thresholds on the Selection seeds (ΔV quantiles 0.10 / 0.25) and measures on the Report seeds; it writes `experiment_runs/coach_validation/results.json` (committed) and `moves.jsonl` (local) instead of `models/stats/coach_validation.json`, which stays as the historical v2 measurement. `GradeThresholds` and `classify_grade()` added; the product Coach keeps the v2 Shipped model and the fixed thresholds −0.20 / −0.10. Observation and action layout unchanged. |
 | 2026-11-29 | [Evaluation bar](#evaluation-bar) (ADR-0008): the bar shows the win chance σ(1.676 · A) of the v3 Critic advantage A = V(player) − V(opponent) instead of the Coach model's V(s) min-max stretched over the match; the Hint carries `advantage` and `win_prob`, the panel shows A as a signed number, and `/api/health` reports `eval_bar_available`. Hints, grades and Key moments are unchanged. Observation and action layout unchanged. |
+| 2026-11-29 | Key moments and the Match review follow the [Evaluation bar](#evaluation-bar) (#90): the server samples the bar's win chance every 0.5 s in every mode; a Key moment is a swing of at least `KEY_MOMENT_SWING` = 0.115 ([measured](#key-moment-threshold) from the Eval bar check traces), noted in points of win chance; `key_moment` carries `swing` instead of `delta_value`, the review's Key moments carry `swing` and `win_prob`, and its `evaluation` samples carry `win_prob` instead of `value`, plotted 0–100%. `KEY_MOMENT_DELTA_V` and the Coach's `KeyMomentTracker` are removed (the tracker moved to `cr_rl/coach/eval_bar.py`). Grades and ΔV unchanged. Observation and action layout unchanged. |
 | 2026-11-29 | [Eval bar check](#eval-bar-check): `cr-rl-eval-bar` plays the Coach validation's design (Selection and Report seeds) reading both Critics every 0.5 s and compares the old bar, raw V0, the Critic advantage A and tower HP (pair accuracy over time, increment over tower HP and crowns, start, role-swap and lane-flip checks), fits the map σ(k·A) on the Selection seeds (k = 1.676 for v3, `EVAL_BAR_SLOPE`) and measures its calibration on the Report seeds; writes `experiment_runs/eval_bar/results.json` (committed) and the thesis figures (`--plots-only`). `cr_rl.stats.metrics` gains `StratifiedPairs`, `fit_logistic` and the reliability helpers. Observation and action layout unchanged. |

@@ -27,11 +27,17 @@ measured on the Report seeds.
 
 ## Consequences
 
-- The bar uses the v3 model whatever the Coach uses. Suggestions, move grades, Key moments and
-  the Match review's evaluation stay on the Coach's model (v2): the Coach validation found v3's
-  ΔV grades worse than v2's, and that is a different question from who is winning.
+- The bar uses the v3 model whatever the Coach uses. Suggestions and move grades (with their ΔV)
+  stay on the Coach's model (v2): the Coach validation found v3's ΔV grades worse than v2's, and
+  that is a different question from who is winning.
+- Key moments and the Match review's evaluation graph follow the bar (#90), so the player sees one
+  evaluation: a Key moment is a swing of the bar's win chance of at least `KEY_MOMENT_SWING` = 0.115
+  between two Hints, set from the Eval bar check traces to about 12 per match, and the graph plots
+  the same win chance. The server samples the bar in every mode, not only in Coach mode; vs bot
+  and vs RL no longer read the Coach's V(s) between moves.
 - The server reuses the Model catalogue's loaded `v3` entry, so the model is in memory once.
-  Without `models/ppo_cr_v3.zip` the Hint carries no bar values and the panel hides the bar.
-- A Hint costs two more forward passes (both players' views), every 0.5 s in Coach mode.
+  Without `models/ppo_cr_v3.zip` the Hint carries no bar values, the panel hides the bar and its
+  Key moments, and the Match review has no Key moments and no evaluation graph.
+- Sampling the bar costs two more forward passes (both players' views) every 0.5 s.
 - k belongs to this v3 checkpoint. Replacing the `v3` catalogue file means refitting k with
   `cr-rl-eval-bar`.

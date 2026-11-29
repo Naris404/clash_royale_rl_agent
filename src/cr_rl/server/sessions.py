@@ -29,8 +29,8 @@ from cr_rl.game.board import (
 )
 from cr_rl.game.cards import DECK, cards_dic
 from cr_rl.game.decisions import ScheduledAgent
-from cr_rl.coach.eval_bar import advantage, win_probability
-from cr_rl.coach.evaluator import GRADE_SCORE, HINT_EVERY_TICKS, CoachEngine, KeyMomentTracker
+from cr_rl.coach.eval_bar import KeyMomentTracker, advantage, win_probability
+from cr_rl.coach.evaluator import GRADE_SCORE, HINT_EVERY_TICKS, CoachEngine
 from cr_rl.coach.inference import PolicyInspector
 from cr_rl.agents.logic import LogicAgent
 from cr_rl.agents.rl import RLAgent
@@ -116,7 +116,9 @@ class GameSession:
         # the Coach runs in every mode to build the Match review; only Coach mode shows it live
         self.coach = CoachEngine(inspector, lang=lang)
         self.coach_enabled = mode == MODE_COACH
-        self._bar_inspector = bar_inspector  # the evaluation bar's critic (v3), separate from the Coach's model
+        # the evaluation bar's critic (v3), separate from the Coach's model; it also drives the Key moments
+        # and the Match review's evaluation in every mode (ADR-0008)
+        self._bar_inspector = bar_inspector
         # the RL Opponent plays an already loaded model; without one it is the rule-based bot
         plays_rl = mode == MODE_VS_RL and rl_model is not None
         self.model_id = rl_model_id if plays_rl else None
@@ -134,7 +136,7 @@ class GameSession:
         self._next_entity_id = 1
         self._key_moments = KeyMomentTracker(lang=lang)
         self.move_log: list[dict] = []
-        self.evaluation: list[dict] = []  # {time, value} from the player's side, one per Hint interval
+        self.evaluation: list[dict] = []  # {time, win_prob} of the evaluation bar, one per Hint interval
         self._alive_towers = self._tower_ids_alive()
         self._tower_id_map = self._build_tower_id_map()
 
@@ -242,19 +244,18 @@ class GameSession:
             return messages
 
     def _sample_evaluation(self) -> list[ServerMessage]:
-        """Records the player's evaluation and Key moments; returns the live Coach messages (Coach mode only)."""
+        """Records the bar's win chance and Key moments; returns the live Coach messages (Coach mode only)."""
         messages: list[ServerMessage] = []
+        bar_advantage, bar_win_prob = self._eval_bar()
         if self.coach_enabled:
             suggestion = self.coach.suggest(self.board, player=0)
-            value = suggestion.value
-            bar_advantage, bar_win_prob = self._eval_bar()
             messages.append(
                 HintMsg(
                     card=suggestion.card,
                     slot=suggestion.slot,
                     zone=suggestion.zone,
                     prob=suggestion.prob,
-                    value=value,
+                    value=suggestion.value,
                     reason=suggestion.reason,
                     hint=suggestion.hint,
                     top=suggestion.top,
@@ -264,13 +265,11 @@ class GameSession:
                     win_prob=bar_win_prob,
                 )
             )
-        else:
-            value = self.coach.value(self.board, player=0)
-        if value is not None:
-            self.evaluation.append({"time": self.board.time, "value": value})
-        moment = self._key_moments.update(self.board.time, value)
+        if bar_win_prob is not None:
+            self.evaluation.append({"time": self.board.time, "win_prob": bar_win_prob})
+        moment = self._key_moments.update(self.board.time, bar_win_prob)
         if moment is not None and self.coach_enabled:
-            messages.append(KeyMomentMsg(time=moment.time, delta_value=moment.delta_value, note=moment.note))
+            messages.append(KeyMomentMsg(time=moment.time, swing=moment.swing, note=moment.note))
         return messages
 
     def _eval_bar(self) -> tuple[Optional[float], Optional[float]]:
@@ -422,7 +421,7 @@ class GameSession:
         for entry in self.move_log:
             grade_counts[entry["grade"]] = grade_counts.get(entry["grade"], 0) + 1
         top_moments = sorted(
-            self._key_moments.moments, key=lambda m: abs(m.delta_value), reverse=True
+            self._key_moments.moments, key=lambda m: abs(m.swing), reverse=True
         )[:5]
         strongest, weakest = pick_strongest_weakest(self.move_log)
         return EventMsg(
@@ -434,10 +433,7 @@ class GameSession:
                 "moves": len(self.move_log),
                 "mean_score": (sum(scores) / len(scores)) if scores else None,
                 "grade_counts": grade_counts,
-                "key_moments": [
-                    {"time": m.time, "delta_value": m.delta_value, "value": m.value, "note": m.note}
-                    for m in top_moments
-                ],
+                "key_moments": [asdict(m) for m in top_moments],
                 "evaluation": self.evaluation,
                 "move_log": self.move_log,
                 "strongest": strongest,

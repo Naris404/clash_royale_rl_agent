@@ -6,7 +6,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cr_rl.coach.eval_bar import win_probability
-from cr_rl.coach.evaluator import Suggestion
 from cr_rl.coach.inference import PolicyInspector
 from cr_rl.game.board import REGULATION_TIME
 from cr_rl.game.cards import DECK, cards_dic
@@ -39,9 +38,33 @@ LIVE_COACH_MESSAGES = {"hint", "feedback", "key_moment"}
 
 
 def _session(mode: str, model_path) -> GameSession:
-    """A session of `mode` whose Coach (and RL Opponent) run the model at `model_path`."""
+    """A session of `mode` whose Coach, evaluation bar (and RL Opponent) run the model at `model_path`."""
     inspector = PolicyInspector(model_path)
-    return GameSession(f"s-{mode}", mode, inspector, seed=1, rl_model=inspector.model)
+    return GameSession(
+        f"s-{mode}", mode, inspector, seed=1, rl_model=inspector.model, bar_inspector=inspector
+    )
+
+
+class _ScriptedCritic:
+    """A bar critic whose Critic advantage for player 0 is whatever `advantage` is set to."""
+
+    available = True
+
+    def __init__(self) -> None:
+        self.advantage = 0.0
+
+    def value(self, board, player=0):
+        return self.advantage if player == 0 else 0.0
+
+
+def _swing_bar(session: GameSession, critic: _ScriptedCritic) -> list:
+    """Plays two Hint intervals with the bar at an even position, then at a clear lead; returns the messages."""
+    messages = []
+    for advantage_now in (0.0, 1.0):  # 50% -> about 84%: a Key moment
+        critic.advantage = advantage_now
+        for _ in range(HINT_EVERY_TICKS):
+            messages.extend(session.tick())
+    return messages
 
 
 def _end_match(session: GameSession):
@@ -271,32 +294,40 @@ class TestGameSession:
         assert move["best_card"] in DECK and isinstance(move["best_zone"], int)
         assert move["reason"]
 
-    def test_match_end_evaluation_is_sampled_at_the_hint_interval(self, untrained_model_path):
-        session = GameSession("s-eval", MODE_COACH, PolicyInspector(untrained_model_path), seed=1)
-        hint_values = []
+    def test_match_end_evaluation_is_the_bars_win_chance_at_the_hint_interval(self, inspector, untrained_model_path):
+        bar_inspector = PolicyInspector(untrained_model_path)
+        session = GameSession("s-eval", MODE_COACH, inspector, seed=1, bar_inspector=bar_inspector)
+        bar = []
         for _ in range(3 * HINT_EVERY_TICKS):
-            hint_values.extend(m.value for m in session.tick() if m.type == "hint")
+            bar.extend(m.win_prob for m in session.tick() if m.type == "hint")
         evaluation = _end_match(session).detail["evaluation"]
-        assert [sample["value"] for sample in evaluation] == hint_values
+        assert [sample["win_prob"] for sample in evaluation] == bar
         times = [sample["time"] for sample in evaluation]
         assert len(times) == 3 and times == sorted(times)
 
-    def test_match_end_evaluation_is_empty_without_a_model(self, inspector):
-        session = GameSession("s-eval-none", MODE_COACH, inspector, seed=1)
-        for _ in range(2 * HINT_EVERY_TICKS):
+    @pytest.mark.parametrize("mode", [MODE_COACH, MODE_VS_BOT, MODE_VS_RL])
+    def test_review_has_no_evaluation_or_key_moments_without_the_bar_critic(self, mode, untrained_model_path):
+        # the server's bar critic without the v3 file: a PolicyInspector with no model
+        session = GameSession(
+            f"s-eval-none-{mode}", mode, PolicyInspector(untrained_model_path), seed=1,
+            bar_inspector=PolicyInspector(model_path=None),
+        )
+        for _ in range(4 * HINT_EVERY_TICKS):
             session.tick()
-        assert _end_match(session).detail["evaluation"] == []
+        detail = _end_match(session).detail
+        assert detail["evaluation"] == [] and detail["key_moments"] == []
 
-    def test_match_end_key_moments_carry_their_value(self, inspector):
-        session = GameSession("s-moment", MODE_COACH, inspector, seed=1)
-        for value in (0.0, 0.5):  # a swing of 0.5 is a Key moment
-            session.coach.suggest = lambda board, player=0, v=value: Suggestion(
-                card=None, slot=None, zone=None, prob=None, value=v, reason="", hint=""
-            )
-            for _ in range(HINT_EVERY_TICKS):
-                session.tick()
+    def test_coach_mode_announces_key_moments_of_the_bar(self, inspector):
+        critic = _ScriptedCritic()
+        session = GameSession("s-moment", MODE_COACH, inspector, seed=1, bar_inspector=critic)  # type: ignore[arg-type]
+        messages = _swing_bar(session, critic)
+
+        (live,) = [m for m in messages if m.type == "key_moment"]
+        assert live.swing == pytest.approx(win_probability(1.0) - 0.5)
+        assert live.note == f"Position improved (+{round(live.swing * 100)} pts)"
         (moment,) = _end_match(session).detail["key_moments"]
-        assert moment["value"] == 0.5
+        assert moment["win_prob"] == pytest.approx(win_probability(1.0))
+        assert moment["swing"] == pytest.approx(live.swing)
 
     @pytest.mark.parametrize("mode", [MODE_VS_BOT, MODE_VS_RL])
     def test_review_is_built_quietly_in_modes_without_the_coach(self, mode, untrained_model_path):
@@ -324,16 +355,19 @@ class TestGameSession:
             evaluations.append(_end_match(session).detail["evaluation"])
         assert evaluations[0] == evaluations[1] != []
 
-    def test_vs_bot_tracks_key_moments_without_announcing_them(self, inspector):
-        session = GameSession("s-quiet-moment", MODE_VS_BOT, inspector, seed=1)
-        messages = []
-        for value in (0.0, 0.5):  # a swing of 0.5 is a Key moment
-            session.coach.value = lambda board, player=0, v=value: v
-            for _ in range(HINT_EVERY_TICKS):
-                messages.extend(session.tick())
+    @pytest.mark.parametrize("mode", [MODE_VS_BOT, MODE_VS_RL])
+    def test_key_moments_follow_the_bar_without_being_announced(self, mode, inspector):
+        critic = _ScriptedCritic()
+        session = GameSession(f"s-quiet-{mode}", mode, inspector, seed=1, bar_inspector=critic)  # type: ignore[arg-type]
+        messages = _swing_bar(session, critic)
+
         assert all(m.type != "key_moment" for m in messages)
-        (moment,) = _end_match(session).detail["key_moments"]
-        assert moment["value"] == 0.5
+        detail = _end_match(session).detail
+        (moment,) = detail["key_moments"]
+        assert moment["win_prob"] == pytest.approx(win_probability(1.0))
+        assert [sample["win_prob"] for sample in detail["evaluation"]][:2] == pytest.approx(
+            [0.5, win_probability(1.0)]
+        )
 
     def test_only_coach_mode_is_enabled_for_the_client(self, inspector):
         assert GameSession("s-c", MODE_COACH, inspector).hello().coach_enabled
@@ -341,7 +375,7 @@ class TestGameSession:
         assert not GameSession("s-r", MODE_VS_RL, inspector).hello().coach_enabled
 
     def test_rematch_clears_the_evaluation(self, untrained_model_path):
-        session = GameSession("s-eval-rematch", MODE_COACH, PolicyInspector(untrained_model_path), seed=1)
+        session = _session(MODE_COACH, untrained_model_path)
         for _ in range(HINT_EVERY_TICKS):
             session.tick()
         session.rematch()
