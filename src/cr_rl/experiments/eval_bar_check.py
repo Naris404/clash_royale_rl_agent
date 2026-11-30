@@ -321,7 +321,7 @@ class _Worker:
     coaches: dict[str, PolicyInspector]
     max_steps: Optional[int]
 
-    def run(self, job: tuple[Callable[..., Any], MatchSpec]) -> Any:
+    def run(self, job: tuple[Callable[..., Any], Any]) -> Any:
         play, spec = job
         return play(spec, self.opponents[spec.opponent], self.coaches, self.max_steps)
 
@@ -343,19 +343,25 @@ def _init_worker(opponents: dict[str, Path | str], coaches: dict[str, Path], max
     )
 
 
-def _run_job(job: tuple[Callable[..., Any], MatchSpec]) -> Any:
+def _run_job(job: tuple[Callable[..., Any], Any]) -> Any:
     assert _worker is not None
     return _worker.run(job)
 
 
 @contextmanager
-def _workers(config: EvalBarConfig) -> Iterator[Callable[[Callable[..., Any], list[MatchSpec]], Iterator[Any]]]:
-    """A map of (play function, specs) to results in spec order, on `config.workers` processes."""
+def match_workers(
+    opponents: dict[str, Path | str], coaches: dict[str, Path], max_steps: Optional[int], workers: int
+) -> Iterator[Callable[[Callable[..., Any], list[Any]], Iterator[Any]]]:
+    """A map of (play function, specs) to results in spec order, on `workers` processes.
+
+    Each process loads the opponents and the coaches (as PolicyInspectors) once; the play function is
+    called as play(spec, opponent, coaches, max_steps) with the opponent named by `spec.opponent`.
+    """
     global _worker
-    init_args = (config.opponents, config.coaches, config.max_steps)
-    if config.workers > 1:
+    init_args = (opponents, coaches, max_steps)
+    if workers > 1:
         context = multiprocessing.get_context("spawn")
-        with context.Pool(config.workers, initializer=_init_worker, initargs=init_args) as pool:
+        with context.Pool(workers, initializer=_init_worker, initargs=init_args) as pool:
             yield lambda play, specs: pool.imap(_run_job, [(play, spec) for spec in specs], chunksize=2)
         return
     import torch
@@ -379,7 +385,7 @@ class Played:
 def play_all(config: EvalBarConfig) -> Played:
     """Every design match and the boards of both symmetry checks; the same whatever the worker count."""
     specs = config.specs()
-    with _workers(config) as run:
+    with match_workers(config.opponents, config.coaches, config.max_steps, config.workers) as run:
         traces = collect_with_progress(run(play_trace, specs), len(specs))
         swap_rows = [row for rows in run(antisymmetry_rows, config.antisymmetry_specs()) for row in rows]
         flip_rows = [row for rows in run(lane_flip_rows, config.lane_flip_specs()) for row in rows]

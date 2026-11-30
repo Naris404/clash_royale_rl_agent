@@ -34,7 +34,7 @@ export function MoveHighlights({ moves, strongest, weakest, selected, onSelect, 
                       onClick={() => onSelect(i)}
                     >
                       <MoveLabel move={move} lang={lang} />
-                      {move.delta_value != null && ` (${signed(move.delta_value)})`}
+                      {move.placement_advantage != null && ` (${signed(move.placement_advantage)})`}
                     </button>
                   </li>
                 );

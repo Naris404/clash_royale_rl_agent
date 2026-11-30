@@ -15,8 +15,8 @@ mirror deck), ADR-0005 (arena geometry reopened as **env-v1.1**).
 |---|---|
 | Documented layout | 279-dim observation (version 2), 53 actions (13 deploy zones) |
 | Simulation | env-v1.1 (env-v1 plus the arena geometry of ADR-0005, below): 8-card Deck, air units and splash; crowns decide the match; double elixir from 2:00, overtime and a weakest-tower tiebreak. Playtested and signed off ([checklist](playtest-env-v1.md#env-v11-sign-off)); frozen, tagged `env-v1.1` |
-| Trained model for this layout | the **v2 model**: run `full-seed0` of the final configuration, checkpoint at 601,524 steps, trained on env-v1.1; passes the Ship gate and is the **Shipped model**: the default web RL Opponent and the model behind the Coach's Hints and grades (`models/ppo_cr_best.zip`; the evaluation bar reads v3, see [Evaluation bar](#evaluation-bar)), see [Results](#v2-model). The player can also pick the self-play model and the v3 model, see [Model catalogue](#model-catalogue) |
-| **v3 model** | v2 fine-tuned by self-play against Exploiters (ADR-0007); missed its target, so it is not the Shipped model. It is a Model catalogue entry, see [Results](#v3-model) |
+| Trained model for this layout | the **v2 model**: run `full-seed0` of the final configuration, checkpoint at 601,524 steps, trained on env-v1.1; passes the Ship gate and is the **Shipped model**: the default web RL Opponent (`models/ppo_cr_best.zip`), and the Coach's model only when v3 is unavailable, see [Results](#v2-model). The player can also pick the self-play model and the v3 model, see [Model catalogue](#model-catalogue) |
+| **v3 model** | v2 fine-tuned by self-play against Exploiters (ADR-0007); missed its target, so it is not the Shipped model. It is a Model catalogue entry and the Coach's model: the Coach's Hints and grades (ADR-0009, see [Hint check](#hint-check)) and the evaluation bar (ADR-0008) read it, see [Results](#v3-model) |
 | **v1 model** | historical result only (13 actions); cannot run in env-v1, see [Results](#results) |
 
 The observation and action layout above is the contract: the observation is pinned by
@@ -444,6 +444,8 @@ later in a run continue the env indices of the earlier ones, so no seed is repla
 - `cr-rl-eval-bar`: the Eval bar check, does the Critic advantage behind the Evaluation bar predict the winner and
   is its win chance calibrated; writes `experiment_runs/eval_bar/results.json` (committed), see
   [Eval bar check](#eval-bar-check).
+- `cr-rl-hint-check`: the Hint check, does a `LogicAgent` that follows the Coach's Hints win more, with v2 or v3
+  Hints; writes `experiment_runs/hint_check/results.json` (committed), see [Hint check](#hint-check).
 
 No sweep results are committed yet.
 
@@ -623,8 +625,11 @@ catalogue files; use it to check the pipeline before the long run.
 
 The home screen lets the player choose which model plays the RL Opponent in a match vs RL. The
 choices are the fixed **Model catalogue** in `cr_rl/server/model_catalogue.py`; a player picks an entry
-by id, never a file. The Coach's Hints and grades always use the Shipped model and its evaluation bar
-always reads the `v3` entry, whatever is picked (see [Evaluation bar](#evaluation-bar)).
+by id, never a file. The Coach's Hints and grades and its evaluation bar always read the `v3` entry, whatever
+is picked (ADR-0009, ADR-0008). Without the v3 file, or with one of an outdated layout, the Coach uses the
+Shipped model, and without both its `LogicAgent` heuristic; the bar is hidden (see
+[Evaluation bar](#evaluation-bar)). `GET /api/health` reports the Coach's entry as `coach_model` (`"v3"`,
+`"shipped"` or `null`), and `GameSession.coach_model_id` holds the same id.
 
 | id | File | Model |
 |---|---|---|
@@ -669,7 +674,7 @@ A = V(s from the player's view) − V(s from the opponent's view), and the win c
 with k = `EVAL_BAR_SLOPE` = 1.676 (`cr_rl/coach/eval_bar.py`), fitted by `cr-rl-eval-bar` on the
 Selection seeds as a logistic regression without intercept, so A = 0 maps to 50%. A is antisymmetric:
 swapping the players negates it. The Hint message carries `advantage` and `win_prob` next to `value`
-(V(s) of the Coach's model, the model whose ΔV grades the moves).
+(V(s) of the Coach's model, the model whose Placement advantage grades the moves).
 
 The bar's fill is p, anchored at the middle (0.5 = empty, green above for the player, red below), with
 no per-match rescaling; under it the panel shows A as a signed number like a chess engine (`+0.80`,
@@ -684,8 +689,8 @@ not only in Coach mode. A Key moment is a swing of p between two samples of at l
 (+18 pts)". Coach mode sends each Key moment live (`key_moment` with `swing` and `note`); every mode lists
 the five largest in the Match review (`time`, `swing`, `win_prob`, `note`). The review's evaluation graph
 plots the same samples (`evaluation`: `time`, `win_prob`) on a 0–100% axis with a dashed line at 50%,
-and puts each move's dot on that line at the move's time. The moves' grades and ΔV still come from the
-Coach's model. Without the v3 model there are no samples: no Key moments, no graph (the review says the
+and puts each move's dot on that line at the move's time. The moves' grades and Placement advantages
+still come from the Coach's model (ADR-0010). Without the v3 model there are no samples: no Key moments, no graph (the review says the
 graph needs the v3 model), and the panel hides its Key moments with the bar.
 
 The bar used to stretch V(s) of the Coach's model between the lowest and highest value seen so far in
@@ -845,43 +850,50 @@ How to read the result:
 
 #### Coach thresholds
 
-V(s) is on the outcome scale (V ≈ 2 · P(win) − 1 at the start of the match, so a drop of 0.2 is about
-10 points of win chance). The Coach grades a player's move by the value change ΔV it causes. It used
-to flag a Key moment when V moved by at least a threshold between two Hints (every 0.5 s); Key moments
-now follow the evaluation bar's win chance instead (see [Key-moment threshold](#key-moment-threshold)
-below):
+The Coach grades a move it would not play itself by its **Placement advantage** (ADR-0010): from copies
+of the board, the move goes in as a pending play at its exact position, and so does the same card at the
+aim of each of its legal zones; each copy plays 30 ticks (3 s, `PLACEMENT_ROLLOUT_TICKS`) with the player
+waiting and a copy of the opponent acting, and the advantage is V(move) − mean V over the card's zones,
+read with the Coach's model from the player's view. The zone with the highest V is the **Better
+placement**, reported when it is not the move's own zone and beats the move. The server passes the
+session's player 1 (`LogicAgent`, or the RL Opponent as a `ScheduledAgent` twin sharing the frozen
+model); without an opponent a fresh `LogicAgent` acts. Grading costs 26.4 ms per move on one thread
+(p95 39.8 ms; 247 moves of 15 Selection-seed matches against `LogicAgent`, `RandomAgent` and v3).
 
-| Constant | env-v1 (tower-HP scale) | v2 |
-|---|---|---|
-| `BLUNDER_DELTA_V` | −0.02 | **−0.20** |
-| `INACCURACY_DELTA_V` | −0.005 | **−0.10** |
-| `KEY_MOMENT_DELTA_V` | 0.01 | 0.20, replaced by `KEY_MOMENT_SWING` = **0.115** on the win-chance scale |
-| `BLUNDER_PROB` / `INACCURACY_PROB` | 0.05 / 0.20 | removed |
+A move the policy would play itself is still *best*; otherwise it is a blunder at or below the blunder
+threshold, an inaccuracy at or below the inaccuracy threshold, and good above both. `classify_grade()`
+applies this rule to any `GradeThresholds(blunder, inaccuracy)`. Each Coach model has its own thresholds,
+`PLACEMENT_THRESHOLDS` in `cr_rl/coach/evaluator.py`, keyed by Model catalogue id; v3 is the default:
 
-A move the policy would play itself is still *best*. The policy-probability cutoffs are removed: the v2
-policy puts almost all its mass on one or two of 53 actions, so the median `LogicAgent` move gets
-probability 0.002 and 82% of them would have been blunders by probability alone. `classify_grade()`
-applies this rule to any `GradeThresholds(blunder, inaccuracy)`; the product Coach (the server) uses the
-default, the fixed v2 values −0.20 / −0.10.
+| Coach model (catalogue id) | Blunder | Inaccuracy | Median Placement advantage |
+|---|---|---|---|
+| v3 (`v3`) | **−0.0616** | **−0.0129** | +0.044 |
+| v2 Shipped model (`shipped`) | **−0.0703** | **−0.0189** | +0.024 |
 
-**Where the fixed values come from.** They were set by hand from a first, smaller measurement:
-`LogicAgent` against `LogicAgent`, seeds 0–49, 969 moves graded by the v2 Shipped model
-(`models/stats/coach_validation.json`, committed as a historical record; the current code no longer
-writes or reads it). There ΔV of a move had p5 −0.275, p20 −0.127, median −0.002 and p95 +0.269, so
-−0.20 / −0.10 sit between p5 and p20. The V swing between Hints had median 0.007 and p95 0.158, which
-gave about 12.7 Key moments per match with the 0.20 threshold instead of about 160 with the old one.
+**Where they come from.** They are the 0.10 and 0.25 quantiles of the Placement advantage over the
+Noisy proxy's moves at ε = 0 (pure `LogicAgent` play) on the 100 Selection seeds against all four
+opponents of the [Coach validation](#coach-validation) (400 matches, 6,771 moves): a blunder is as rare as
+LogicAgent's worst 10% of placements. Calibration uses only Selection seeds, so the Report seeds that
+measure the grades never set them. `cr-rl-coach-validate` computes them (`calibration` in its
+`results.json`). The values were first computed from the replay of the same design that chose the signal
+(see [Coach validation](#coach-validation)); the full run of the command with this code
+(`experiment_runs/coach_validation/results.json`, 30 November 2026) gives the same thresholds.
 
-**Calibrated thresholds.** [Coach validation](#coach-validation) gives each Coach model its own
-thresholds: the 0.10 and 0.25 quantiles of ΔV over the Noisy proxy's moves at ε = 0 (pure
-`LogicAgent` play) on the 100 Selection seeds against all four opponents (400 matches, 6,771 moves).
-The quantiles were chosen because they reproduce the hand-set v2 values: v2 calibrates to −0.205 /
-−0.096. The same rule then gives v3 thresholds of the same meaning on its own value scale, −0.144 /
-−0.040 (its median ΔV is +0.073 against v2's −0.002). Calibration uses only Selection seeds, so the
-Report seeds that measure the thresholds never set them.
+**Earlier ΔV thresholds.** Before ADR-0010 the grade used ΔV = V(after the play and 3 passive ticks) −
+V(before), with the hand-set v2 thresholds −0.20 / −0.10 (V is about 2 · P(win) − 1, so −0.20 is about
+10 points of win chance). They came from `LogicAgent` against `LogicAgent`, seeds 0–49, 969 moves graded by
+the v2 Shipped model (`models/stats/coach_validation.json`, kept as a historical record), where ΔV had p5
+−0.275, p20 −0.127 and median −0.002. The 0.10 / 0.25 quantile rule was chosen because it reproduced them
+on the validation design (v2 −0.205 / −0.096, v3 −0.144 / −0.040); the same rule now sets the
+Placement-advantage thresholds. The policy-probability cutoffs `BLUNDER_PROB` / `INACCURACY_PROB` were
+removed earlier: the v2 policy puts almost all its mass on one or two of 53 actions, so the median
+`LogicAgent` move gets probability 0.002. Key moments used a ΔV threshold too, `KEY_MOMENT_DELTA_V` = 0.20;
+they now follow the evaluation bar's win chance (see [Key-moment threshold](#key-moment-threshold) below).
 
-**Command.** `cr-rl-coach-validate --workers 12` plays the whole design and writes
+**Command.** `cr-rl-coach-validate --workers 5` plays the whole design and writes
 `experiment_runs/coach_validation/results.json` (committed) and `moves.jsonl` (every graded move with
-its raw ΔV, whether it is the policy's own choice and its policy probability; gitignored). The defaults
+its raw Placement advantage, whether it is the policy's own choice and its policy probability;
+gitignored). Each worker holds both models; on a 15.4 GB laptop 12 workers ran out of memory. The defaults
 are the full design; the flags exist for smaller or other runs:
 
 | Flag | Default | Meaning |
@@ -994,7 +1006,9 @@ v3 kept the habit, slightly less often: it still sends Arrows at a tower about 3
 always as soon as it has 3 elixir. Blocking the play no longer changes v3's win rate against either opponent,
 so for v3 the habit neither wins nor loses matches.
 
-**Coach check.** v3 is not used for the Coach. In [Coach validation](#coach-validation) its grades rank won
+**Coach check.** The Coach's Hints come from v3 (ADR-0009): a `LogicAgent` that follows every Hint wins 69.5%
+with v3's Hints and 59.8% with v2's, see [Hint check](#hint-check). Its ΔV grades are weaker than v2's. In
+[Coach validation](#coach-validation) its grades rank won
 against lost matches of the same noise level and opponent correctly in only 43.9% [41.7, 46.3] of pairs with
 its own calibrated thresholds (42.9% [40.7, 45.1] with the fixed v2 ones), against 72.1% [70.0, 74.1] for the
 v2 Shipped model. v3's value function rates the typical proxy move as a gain (median ΔV +0.073 against −0.002
@@ -1027,8 +1041,9 @@ matches, see [Coach thresholds](#coach-thresholds)); everything below is measure
 ε ∈ {0, 0.25, 0.5, 0.75, 1} × 4 opponents, a full factorial of 4,000 matches with 79,860 graded moves.
 A match's grade is the mean score of its moves (best 1.0, good 0.75, inaccuracy 0.4, blunder 0). Win rates
 have a 95% Wilson interval; every other interval is a 95% bootstrap percentile interval (2,000 resamples,
-matches resampled within each (ε, opponent) cell, seed 0). Run with the code of this change and `--workers
-12` on the laptop, 24 November 2026, in 7.5 minutes; `results.json` records both models' SHA-256.
+matches resampled within each (ε, opponent) cell, seed 0). The ΔV tables in this part come from the run of
+24 November 2026 (`--workers 12`, 7.5 minutes; its `results.json` is in commit 9f94dd2). The committed
+`results.json` is now the Placement advantage run below; both record the models' SHA-256.
 
 **Manipulation check.** More noise must make the proxy lose more, or the grades have nothing to track.
 Win rate of the proxy (wins in brackets per opponent):
@@ -1100,10 +1115,45 @@ How to read the result:
   deviation of about 0.20 (v2) and 0.21 (v3) on the Report moves, so the expected cost of one random move
   is about a tenth of the noise in its grade, and even an accurate per-move grader would reach only a low
   AUC here. The estimate assumes the cost is spread evenly over the moves.
-- **The product Coach keeps the v2 Shipped model with the fixed thresholds −0.20 / −0.10.** Calibration
-  reproduces them for v2 (−0.205 / −0.096) and moves none of its pooled metrics by more than 0.003, and
-  v3 is not an alternative. The proxy is `LogicAgent` plus random noise, not a human, so the numbers bound
-  what the grades can do for players like it; they are not a human-labelled benchmark.
+- **ΔV no longer grades moves.** For ΔV, calibration reproduced the fixed v2 thresholds (−0.205 / −0.096)
+  and moved none of v2's pooled metrics by more than 0.003, and v3's ΔV was no alternative. Because ΔV
+  cannot tell a good move from a random one, the Coach now grades by the Placement advantage (below,
+  ADR-0010), with v3, the model of its Hints ([Hint check](#hint-check), ADR-0009). The proxy is `LogicAgent` plus random noise, not a human, so the numbers bound what the
+  grades can do for players like it; they are not a human-labelled benchmark.
+
+**Placement advantage (ADR-0010).** The ΔV results above led to a replay of the same design with other
+signals (all 4,400 matches; the opponent copied and acting in the look-ahead, the player waiting; horizons
+0.3, 1, 3, 5 and 10 s; 300 bootstrap resamples). ΔV stays at a move AUC of 0.49–0.55 at every horizon.
+Comparing the move with the card's other legal zones reads the move far better; v3's best horizon is 3 s
+and 10 s its worst. Move AUC is on the raw signal (`LogicAgent` > random, 0 < ε < 1); pair accuracy and
+Spearman ρ use grades with each model's calibrated thresholds:
+
+| Coach | Signal | Move AUC | Stratified pair accuracy | Spearman ρ (ε, match grade) |
+|---|---|---|---|---|
+| v2 | ΔV, 0.3 s passive (the old grade) | 0.496 [0.491, 0.500] | 72.2% [70.1, 74.4] | −0.244 |
+| v2 | Placement advantage, 3 s | 0.609 [0.604, 0.614] | 69.8% [67.7, 71.8] | −0.307 |
+| v3 | ΔV, 0.3 s passive (the old grade) | 0.531 [0.526, 0.535] | 43.9% [41.7, 46.1] | −0.224 |
+| v3 | Placement advantage, 0.3 s | 0.623 [0.617, 0.627] | 47.6% [45.3, 49.8] | −0.204 |
+| v3 | Placement advantage, 1 s | 0.609 [0.604, 0.613] | 49.2% [46.9, 51.6] | −0.151 |
+| v3 | **Placement advantage, 3 s (the grade)** | **0.661 [0.656, 0.666]** | 53.1% [50.8, 55.5] | **−0.428** |
+| v3 | Placement advantage, 5 s | 0.610 [0.605, 0.614] | 53.5% [51.4, 55.9] | −0.207 |
+| v3 | Placement advantage, 10 s | 0.555 [0.550, 0.561] | 54.6% [52.6, 56.7] | +0.082 |
+
+- **The grade now reads the move.** With v3 a `LogicAgent` placement beats a random one in 66% of pairs,
+  against 53% for ΔV, and the match grade falls most steeply with ε (ρ −0.43).
+- **It no longer points the wrong way, but it does not predict the winner much.** v3's pair accuracy rises
+  from 43.9% to 53.1%; the grade judges single placements, and the match outcome depends far more on the
+  state of the match (see the per-move skill estimate above).
+- **Longer look-aheads read the match's future, not the move**: they raise pair accuracy but lower move AUC.
+- **It grades placement only.** Every zone in the comparison plays the same card at the same moment, so a
+  wrong card or a play that should have waited is not judged; the Hint still shows the policy's own move.
+
+The two 3 s rows are from `cr-rl-coach-validate` with this code (`results.json`, 2,000 resamples; 30
+November 2026, `--workers 5`, 34 minutes); it reproduced the replay's values and the calibrated thresholds
+exactly. The other rows come from the replay scripts. In that run the grades' point-biserial r is +0.373
+[0.346, 0.400] for v2 and +0.106 [0.075, 0.136] for v3 (permutation p = 0.0001), and the grade AUC
+(`LogicAgent` > random, with thresholds) is 0.544 for v2 and 0.588 for v3. v3's pair accuracy at ε = 0
+per opponent: `LogicAgent` 55.9%, `RandomAgent` 67.0%, v2 46.6%, v3 44.7%.
 
 ### Eval bar check
 
@@ -1228,6 +1278,56 @@ symmetric, so A depends on the observation convention (the P1 view mirrors y onl
 convention the models were trained with. k belongs to the current `models/ppo_cr_v3.zip`; another v3 file
 needs a new fit. The overtime checkpoints rest on few matches (467 at 210 s).
 
+### Hint check
+
+Is a Hint worth following, and are v3's Hints better than v2's? `cr-rl-hint-check`
+(`cr_rl/experiments/hint_check.py`) plays a **Hinted proxy** (player 0): `LogicAgent` whose every play is,
+with probability p, replaced by the Coach's Hint, the Coach model's most likely legal card play. Noop is
+excluded because the timing stays LogicAgent's, as in the Noisy proxy, so at p = 0 the proxy is exactly the
+[Coach validation](#coach-validation)'s ε = 0 match. The follow draws have their own RNG (`{seed}/hint/{p}`),
+the same for both Coach models, so at one p both are followed at the same plays. Player 1 is `LogicAgent`,
+`RandomAgent`, the v2 Shipped model or v3, played as in the Coach validation.
+
+Design: the 200 Report seeds × 4 opponents at p = 0 (800 matches, the shared baseline), plus 200 × 4 × 2 Coach
+models (v2 `models/ppo_cr_best.zip`, v3 `models/ppo_cr_v3.zip`) × p ∈ {0.25, 0.5, 0.75, 1}, 7,200 matches.
+Win rates have a 95% Wilson interval. The paired change is the mean over seeds of each seed's mean win change
+against its own p = 0 matches, with a 95% bootstrap percentile interval over seeds (2,000 resamples, seed 0).
+
+**Command.** `cr-rl-hint-check --workers 6` writes `experiment_runs/hint_check/results.json` (committed:
+settings, both models' SHA-256, every number below and one row per match). A smoke run: `cr-rl-hint-check
+--report-seeds 3 --levels 1 --opponents logic random --output <scratch dir>`. Run with `--workers 3` on the
+laptop, 30 November 2026, in 9 minutes.
+
+**Win rate over all opponents** (each cell 800 matches; the last column is the Noisy proxy at ε = p from the
+Coach validation, random plays at the same rate):
+
+| p | v2 Hints | paired change | v3 Hints | paired change | random plays |
+|---|---|---|---|---|---|
+| 0 | 43.1% [39.7, 46.6] | | 43.1% [39.7, 46.6] | | 43.1% |
+| 0.25 | 39.9% [36.5, 43.3] | −3.2 [−7.1, +0.4] | 42.4% [39.0, 45.8] | −0.8 [−4.5, +3.0] | 36.1% |
+| 0.5 | 42.1% [38.7, 45.6] | −1.0 [−4.6, +2.8] | 42.4% [39.0, 45.8] | −0.8 [−4.8, +3.1] | 27.0% |
+| 0.75 | 51.5% [48.0, 54.9] | +8.4 [+4.2, +12.4] | 52.4% [48.9, 55.8] | +9.2 [+5.1, +13.6] | 22.4% |
+| 1 | 59.8% [56.3, 63.1] | +16.6 [+12.2, +20.9] | 69.5% [66.2, 72.6] | +26.4 [+22.0, +30.6] | 19.1% |
+
+**Per opponent at p = 1** (200 matches each; p = 0 in brackets): v2 Hints win 76.0% against `LogicAgent`
+(47.5%), 91.5% against `RandomAgent` (87.0%), 36.5% against v2 (10.0%) and 35.0% against v3 (28.0%); v3 Hints
+win 73.5%, 97.5%, 58.0% and 49.0%.
+
+Of the followed Hints, 18–27% were LogicAgent's own card and 3–7% its own move (card and zone), so following
+a Hint nearly always changes the play.
+
+How to read the result:
+
+- **Following the Hints wins; replacing plays at random loses.** At p = 1 the proxy wins 16.6 (v2) and 26.4
+  (v3) points more than `LogicAgent` alone, while random replacements at the same rate cost 24 points.
+- **Following a few Hints does not help.** At p ≤ 0.5 neither model's paired change differs from 0: mixing a
+  few Hints into `LogicAgent`'s plan gains nothing. The gain appears at p = 0.75 and grows to p = 1.
+- **v3's Hints are better than v2's**, and the Coach uses them (ADR-0009). At p = 1 the Wilson intervals do not
+  overlap (69.5% [66.2, 72.6] against 59.8% [56.3, 63.1]); v3's Hints win more against both learned models and
+  `RandomAgent` and about as often against `LogicAgent` (73.5% against 76.0%).
+- Limits: the proxy is `LogicAgent` plus Hints, not a human, and it plays the Hint at LogicAgent's timing; the
+  live Coach can also suggest waiting (noop), which this check does not follow.
+
 ## Known limitations
 
 Facts about the current code and the v2 results that limit what they show:
@@ -1246,10 +1346,10 @@ Facts about the current code and the v2 results that limit what they show:
   about 3 in 4 matches against its own 1M final model (see [Results](#v2-model)). v3 selects by a
   Reference pool of learned models and `LogicAgent` (ADR-0007), but its target still asks for about
   90% against `LogicAgent`, which no model with self-play training reaches (see [v3 model](#v3-model)).
-- **The Coach depends on the Shipped model's value function.** The Coach thresholds are tuned to the v2
-  Shipped model; graded by v3, won matches rank below lost ones more often than not, with or without
-  calibrated thresholds, so a stronger opponent model is not automatically a better Coach model (see
-  [Coach validation](#coach-validation)).
+- **The Coach's grades depend on its model's value function.** The thresholds −0.20 / −0.10 are tuned to the
+  v2 Shipped model; graded by v3, now the Coach's model for its Hints, won matches rank below lost ones more
+  often than not, with or without calibrated thresholds (see [Coach validation](#coach-validation)). Better
+  Hints ([Hint check](#hint-check)) do not make better ΔV grades.
 - **Move grades reflect the position more than the move.** In the Coach validation, `LogicAgent` moves
   and random moves get the same grades (AUC about 0.50); the grades separate won from lost matches, not
   good from bad single moves.
@@ -1290,3 +1390,5 @@ Facts about the current code and the v2 results that limit what they show:
 | 2026-11-29 | [Evaluation bar](#evaluation-bar) (ADR-0008): the bar shows the win chance σ(1.676 · A) of the v3 Critic advantage A = V(player) − V(opponent) instead of the Coach model's V(s) min-max stretched over the match; the Hint carries `advantage` and `win_prob`, the panel shows A as a signed number, and `/api/health` reports `eval_bar_available`. Hints, grades and Key moments are unchanged. Observation and action layout unchanged. |
 | 2026-11-29 | Key moments and the Match review follow the [Evaluation bar](#evaluation-bar) (#90): the server samples the bar's win chance every 0.5 s in every mode; a Key moment is a swing of at least `KEY_MOMENT_SWING` = 0.115 ([measured](#key-moment-threshold) from the Eval bar check traces), noted in points of win chance; `key_moment` carries `swing` instead of `delta_value`, the review's Key moments carry `swing` and `win_prob`, and its `evaluation` samples carry `win_prob` instead of `value`, plotted 0–100%. `KEY_MOMENT_DELTA_V` and the Coach's `KeyMomentTracker` are removed (the tracker moved to `cr_rl/coach/eval_bar.py`). Grades and ΔV unchanged. Observation and action layout unchanged. |
 | 2026-11-29 | [Eval bar check](#eval-bar-check): `cr-rl-eval-bar` plays the Coach validation's design (Selection and Report seeds) reading both Critics every 0.5 s and compares the old bar, raw V0, the Critic advantage A and tower HP (pair accuracy over time, increment over tower HP and crowns, start, role-swap and lane-flip checks), fits the map σ(k·A) on the Selection seeds (k = 1.676 for v3, `EVAL_BAR_SLOPE`) and measures its calibration on the Report seeds; writes `experiment_runs/eval_bar/results.json` (committed) and the thesis figures (`--plots-only`). `cr_rl.stats.metrics` gains `StratifiedPairs`, `fit_logistic` and the reliability helpers. Observation and action layout unchanged. |
+| 2026-11-30 | Coach Hints from v3 (ADR-0009): the Coach's Hints, top 3, `best` grade, feedback best move and Placement-advantage grades use the Model catalogue's `v3` entry in every mode, whatever RL Opponent is picked; without a usable v3 file the Shipped model, without both the heuristic. `ModelCatalogue.coach_model()`, `SessionManager.coach_model_id` / `GameSession.coach_model_id` name the entry in use and `/api/health` reports it as `coach_model`. [Hint check](#hint-check): `cr-rl-hint-check` plays a Hinted proxy (`LogicAgent` following the Hint with probability p) against the Coach validation's opponents on the Report seeds and writes `experiment_runs/hint_check/results.json` (committed); following every Hint wins 69.5% with v3 and 59.8% with v2, against 43.1% for `LogicAgent`. `eval_bar_check.match_workers` is the shared worker pool of both checks. Observation and action layout unchanged. |
+| 2026-11-30 | Move grades from the Placement advantage (ADR-0010): `CoachEngine.grade_move` takes the `opponent` and grades a non-best move by V(move) − mean V over the card's legal zones, each after 3 s (`PLACEMENT_ROLLOUT_TICKS` = 30) with the player waiting and a copy of the opponent acting; per-model `PLACEMENT_THRESHOLDS` (`v3` −0.0616 / −0.0129, default; `shipped` −0.0703 / −0.0189) replace `BLUNDER_DELTA_V` / `INACCURACY_DELTA_V`; the server passes the session's player 1. Wire: `feedback` and the review's `move_log` carry `placement_advantage` and `better_zone` instead of `delta_value` (the move log also drops `value_before` / `value_after`); the review ranks strongest and weakest moves by Placement advantage; the Coach panel shows the last move's grade and its Better placement. `cr-rl-coach-validate` grades with the new signal (results schema 3: `known_groups_advantage`, `advantage_percentiles`, no `fixed` threshold set). Observation and action layout unchanged. |

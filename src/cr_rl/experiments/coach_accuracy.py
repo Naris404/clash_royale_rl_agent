@@ -188,7 +188,7 @@ def evaluate_state(coach: CoachEngine, sampled: dict, rollout_steps: int) -> dic
                 "grade": grade.grade,
                 "grade_score": float(grade.score),
                 "policy_probability": grade.human_prob,
-                "delta_value": grade.delta_value,
+                "placement_advantage": grade.placement_advantage,
                 "hp_outcome": counterfactual_hp_outcome(board, action, rollout_steps),
             }
         )

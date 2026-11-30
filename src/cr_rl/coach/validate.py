@@ -2,16 +2,17 @@
 
 A noisy human proxy (player 0) is LogicAgent whose every play is, with probability ε, swapped for
 a uniformly random legal (card, zone) action. Each proxy move is graded by every coach model before it is
-applied; the raw signals (ΔV, whether the policy would play it, its probability) are stored so
-any grade thresholds can be applied afterwards. Calibration on the Selection seeds (ε = 0) sets
-each coach model's own thresholds; the Report seeds × ε levels × opponents measure:
+applied, with a copy of the real player 1 acting in the look-ahead; the raw signals (Placement advantage,
+whether the policy would play it, its probability) are stored so any grade thresholds can be applied
+afterwards. Calibration on the Selection seeds (ε = 0) sets each coach model's own thresholds (the values
+behind `PLACEMENT_THRESHOLDS`); the Report seeds × ε levels × opponents measure:
 
 - known groups: are LogicAgent moves graded above random ones (AUC)?
 - dose response: does the mean match grade fall as ε rises, and does the win rate (manipulation check)?
 - outcome: do grades separate won from lost matches, also within one (ε, opponent) stratum?
 
 Usage:
-  cr-rl-coach-validate --workers 8
+  cr-rl-coach-validate --workers 5
   cr-rl-coach-validate --calibration-seeds 3 --report-seeds 4 --epsilons 0 0.5 1 --output /tmp/cv
 """
 
@@ -39,6 +40,7 @@ from cr_rl.coach.evaluator import (
     GRADE_GOOD,
     GRADE_INACCURACY,
     GRADE_SCORE,
+    PLACEMENT_ROLLOUT_TICKS,
     CoachEngine,
     GradeThresholds,
     classify_grade,
@@ -81,15 +83,15 @@ DEFAULT_EPSILONS = (0.0, 0.25, 0.5, 0.75, 1.0)
 
 CALIBRATION = "calibration"
 REPORT = "report"
-FIXED = "fixed"
 CALIBRATED = "calibrated"
 
-# Calibrated thresholds are these ΔV quantiles of the proxy's moves at ε = 0 on the Selection seeds.
-# They were chosen because they reproduce the hand-set v2 thresholds −0.20 / −0.10, which sit between
-# v2's measured p5 −0.275 and p20 −0.127 (docs/rl-agent.md, Coach thresholds).
+# Calibrated thresholds are these Placement-advantage quantiles of the proxy's moves at ε = 0 on the Selection
+# seeds: a blunder is as rare as the worst 10% of LogicAgent's placements. The quantiles were first chosen
+# because, on the earlier ΔV signal, they reproduced the hand-set v2 thresholds −0.20 / −0.10
+# (docs/rl-agent.md, Coach thresholds).
 BLUNDER_QUANTILE = 0.10
 INACCURACY_QUANTILE = 0.25
-DELTA_V_PERCENTILES = (1, 5, 10, 20, 25, 50, 80, 90, 95, 99)
+ADVANTAGE_PERCENTILES = (1, 5, 10, 20, 25, 50, 80, 90, 95, 99)
 
 GRADES = (GRADE_BEST, GRADE_GOOD, GRADE_INACCURACY, GRADE_BLUNDER)
 BOOTSTRAP_RESAMPLES = 2000
@@ -205,7 +207,7 @@ def play_match(
         decision = proxy.decide(board, 0)
         if decision is not None:
             play, is_random = decision
-            moves.append(_graded_move(board, play, is_random, tick, coaches))
+            moves.append(_graded_move(board, play, is_random, tick, coaches, player1))
             board.set_pending_play(0, play)
         board.step(0, player1.choose_action(board, player=1))
     return {
@@ -220,9 +222,14 @@ def play_match(
 
 
 def _graded_move(
-    board: Board, play: tuple[str, float, float], is_random: bool, tick: int, coaches: dict[str, CoachEngine]
+    board: Board,
+    play: tuple[str, float, float],
+    is_random: bool,
+    tick: int,
+    coaches: dict[str, CoachEngine],
+    opponent: Any,
 ) -> dict:
-    grades = {name: coach.grade_move(board, *play, player=0) for name, coach in coaches.items()}
+    grades = {name: coach.grade_move(board, *play, player=0, opponent=opponent) for name, coach in coaches.items()}
     return {
         "tick": tick,
         "card": play[0],
@@ -230,7 +237,7 @@ def _graded_move(
         "random": is_random,
         "coach": {
             name: {
-                "delta_v": grade.delta_value,
+                "placement_advantage": grade.placement_advantage,
                 "is_best": grade.grade == GRADE_BEST,
                 "human_prob": grade.human_prob,
             }
@@ -317,26 +324,26 @@ def _spec_key(record: dict) -> MatchSpec:
 # --- calibration ---
 
 
-def calibrate(delta_values: np.ndarray) -> GradeThresholds:
-    """Thresholds at the BLUNDER_QUANTILE and INACCURACY_QUANTILE of the proxy's ΔV."""
-    if len(delta_values) == 0:
-        raise ValueError("no calibration move has a ΔV")
+def calibrate(advantages: np.ndarray) -> GradeThresholds:
+    """Thresholds at the BLUNDER_QUANTILE and INACCURACY_QUANTILE of the proxy's Placement advantage."""
+    if len(advantages) == 0:
+        raise ValueError("no calibration move has a Placement advantage")
     return GradeThresholds(
-        blunder=float(np.quantile(delta_values, BLUNDER_QUANTILE)),
-        inaccuracy=float(np.quantile(delta_values, INACCURACY_QUANTILE)),
+        blunder=float(np.quantile(advantages, BLUNDER_QUANTILE)),
+        inaccuracy=float(np.quantile(advantages, INACCURACY_QUANTILE)),
     )
 
 
 def calibration_summary(matches: list[dict], coach: str) -> dict:
     moves = _Moves.collect(matches, coach)
-    delta_values = moves.delta_v[~np.isnan(moves.delta_v)]
-    thresholds = calibrate(delta_values)
+    advantages = moves.advantage[~np.isnan(moves.advantage)]
+    thresholds = calibrate(advantages)
     return {
-        "moves": len(moves.delta_v),
-        "moves_with_delta_v": len(delta_values),
+        "moves": len(moves.advantage),
+        "moves_with_advantage": len(advantages),
         "quantiles": {"blunder": BLUNDER_QUANTILE, "inaccuracy": INACCURACY_QUANTILE},
         "thresholds": _thresholds_dict(thresholds),
-        "delta_v_percentiles": {f"p{q}": float(np.percentile(delta_values, q)) for q in DELTA_V_PERCENTILES},
+        "advantage_percentiles": {f"p{q}": float(np.percentile(advantages, q)) for q in ADVANTAGE_PERCENTILES},
     }
 
 
@@ -354,7 +361,7 @@ class _Moves:
     match: np.ndarray  # index of the move's match
     random: np.ndarray
     is_best: np.ndarray
-    delta_v: np.ndarray  # NaN without a ΔV
+    advantage: np.ndarray  # Placement advantage; NaN without one
 
     @classmethod
     def collect(cls, matches: list[dict], coach: str) -> _Moves:
@@ -364,14 +371,16 @@ class _Moves:
             match=np.array([index for index, _ in rows], dtype=int),
             random=np.array([move["random"] for _, move in rows], dtype=bool),
             is_best=np.array([signal["is_best"] for signal in signals], dtype=bool),
-            delta_v=np.array([np.nan if s["delta_v"] is None else s["delta_v"] for s in signals], dtype=float),
+            advantage=np.array(
+                [np.nan if s["placement_advantage"] is None else s["placement_advantage"] for s in signals], dtype=float
+            ),
         )
 
     def grades(self, thresholds: GradeThresholds) -> np.ndarray:
         return np.array(
             [
-                classify_grade(bool(best), None if np.isnan(delta) else float(delta), thresholds)
-                for best, delta in zip(self.is_best, self.delta_v)
+                classify_grade(bool(best), None if np.isnan(value) else float(value), thresholds)
+                for best, value in zip(self.is_best, self.advantage)
             ],
             dtype=object,
         )
@@ -427,10 +436,10 @@ def match_scores(moves: _Moves, scores: np.ndarray, matches: int) -> np.ndarray:
     return np.where(counts > 0, sums / np.maximum(counts, 1), np.nan)
 
 
-def known_groups_delta_v(moves: _Moves, design: _Design, config: ValidationConfig) -> dict:
-    """Threshold-free check: are LogicAgent moves' ΔV above random moves' ΔV?"""
-    inside = design.mixed[moves.match] & ~np.isnan(moves.delta_v)
-    logic, values, owner = ~moves.random[inside], moves.delta_v[inside], moves.match[inside]
+def known_groups_advantage(moves: _Moves, design: _Design, config: ValidationConfig) -> dict:
+    """Threshold-free check: are LogicAgent moves' Placement advantages above random moves'?"""
+    inside = design.mixed[moves.match] & ~np.isnan(moves.advantage)
+    logic, values, owner = ~moves.random[inside], moves.advantage[inside], moves.match[inside]
     intervals, kept = bootstrap_intervals(
         {"auc": lambda w: auc(values, logic, w[owner])}, design.cells, config.bootstrap_resamples, STATS_SEED
     )
@@ -545,8 +554,7 @@ def analyse_coach(report: list[dict], coach: str, calibrated: GradeThresholds, c
     moves = _Moves.collect(report, coach)
     design = _Design.of(report)
     return {
-        "known_groups_delta_v": known_groups_delta_v(moves, design, config),
-        FIXED: threshold_metrics(moves, design, GradeThresholds(), config),
+        "known_groups_advantage": known_groups_advantage(moves, design, config),
         CALIBRATED: threshold_metrics(moves, design, calibrated, config),
     }
 
@@ -568,7 +576,7 @@ def analyse(config: ValidationConfig, records: list[dict]) -> dict:
     thresholds = {coach: GradeThresholds(**summary["thresholds"]) for coach, summary in calibration.items()}
     return {
         "experiment": "coach_validation",
-        "schema_version": 2,
+        "schema_version": 3,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "runtime": {"python": sys.version.split()[0], "platform": platform.platform()},
         "settings": _settings(config),
@@ -601,7 +609,7 @@ def _settings(config: ValidationConfig) -> dict:
         "permutations": config.permutations,
         "stats_seed": STATS_SEED,
         "calibration_quantiles": {"blunder": BLUNDER_QUANTILE, "inaccuracy": INACCURACY_QUANTILE},
-        "fixed_thresholds": _thresholds_dict(GradeThresholds()),
+        "rollout_ticks": PLACEMENT_ROLLOUT_TICKS,
     }
 
 
@@ -610,14 +618,12 @@ def _seed_range(seeds: Sequence[int]) -> dict:
 
 
 def match_table(records: list[dict], thresholds: dict[str, GradeThresholds]) -> dict:
-    """One row per match with each coach's mean move score under both threshold sets."""
-    score_columns = [(coach, name) for coach in thresholds for name in (FIXED, CALIBRATED)]
+    """One row per match with each coach's mean move score under its calibrated thresholds."""
     scores = {}
     for coach, calibrated in thresholds.items():
         moves = _Moves.collect(records, coach)
-        for name, rule in ((FIXED, GradeThresholds()), (CALIBRATED, calibrated)):
-            values = np.array([GRADE_SCORE[grade] for grade in moves.grades(rule)])
-            scores[coach, name] = match_scores(moves, values, len(records))
+        values = np.array([GRADE_SCORE[grade] for grade in moves.grades(calibrated)])
+        scores[coach] = match_scores(moves, values, len(records))
     rows = [
         [
             record["phase"],
@@ -627,12 +633,12 @@ def match_table(records: list[dict], thresholds: dict[str, GradeThresholds]) -> 
             record["winner"],
             len(record["moves"]),
             sum(move["random"] for move in record["moves"]),
-            *(_rounded(scores[column][i]) for column in score_columns),
+            *(_rounded(scores[coach][i]) for coach in thresholds),
         ]
         for i, record in enumerate(records)
     ]
     columns = ["phase", "seed", "epsilon", "opponent", "winner", "moves", "random_moves"]
-    return {"columns": columns + [f"{coach}/{name}" for coach, name in score_columns], "rows": rows}
+    return {"columns": columns + [f"{coach}/{CALIBRATED}" for coach in thresholds], "rows": rows}
 
 
 def _rounded(score: float) -> Optional[float]:
@@ -671,29 +677,28 @@ def summary_lines(results: dict) -> list[str]:
     ]
     for coach, metrics in results["metrics"].items():
         thresholds = results["calibration"][coach]["thresholds"]
-        median = results["calibration"][coach]["delta_v_percentiles"]["p50"]
-        delta_v = metrics["known_groups_delta_v"]
+        median = results["calibration"][coach]["advantage_percentiles"]["p50"]
+        advantage = metrics["known_groups_advantage"]
         lines.append(
-            f"Coach {coach}: calibrated blunder {thresholds['blunder']:+.3f}, inaccuracy "
-            f"{thresholds['inaccuracy']:+.3f} (dV p50 {median:+.3f}); "
-            f"dV AUC logic > random {_number(delta_v['auc'])} {_interval(delta_v['ci'])}"
+            f"Coach {coach}: calibrated blunder {thresholds['blunder']:+.4f}, inaccuracy "
+            f"{thresholds['inaccuracy']:+.4f} (advantage p50 {median:+.4f}); "
+            f"advantage AUC logic > random {_number(advantage['auc'])} {_interval(advantage['ci'])}"
         )
-        for name in (FIXED, CALIBRATED):
-            known, dose, outcome = (metrics[name][key] for key in ("known_groups", "dose_response", "outcome"))
-            means = " ".join(f"{eps}:{_number(level['mean'])}" for eps, level in dose["mean_score"].items())
-            baseline = " ".join(
-                f"{opponent}:{_number(value, '.1%')}" for opponent, value in outcome["pair_accuracy_epsilon_0"].items()
-            )
-            lines.append(
-                f"  {name:<10} grade AUC {_number(known['auc'])} {_interval(known['ci'])}; "
-                f"mean score by eps {means}; Spearman rho {_number(dose['spearman'])} {_interval(dose['spearman_ci'])}"
-            )
-            lines.append(
-                f"  {'':<10} r_pb {_number(outcome['point_biserial'])} {_interval(outcome['point_biserial_ci'])} "
-                f"p={_number(outcome['permutation_p'], '.4f')}; stratified pair accuracy "
-                f"{_number(outcome['stratified_pair_accuracy'], '.1%')} "
-                f"{_interval(outcome['stratified_pair_accuracy_ci'], '.1%')}; eps=0 pair accuracy {baseline}"
-            )
+        known, dose, outcome = (metrics[CALIBRATED][key] for key in ("known_groups", "dose_response", "outcome"))
+        means = " ".join(f"{eps}:{_number(level['mean'])}" for eps, level in dose["mean_score"].items())
+        baseline = " ".join(
+            f"{opponent}:{_number(value, '.1%')}" for opponent, value in outcome["pair_accuracy_epsilon_0"].items()
+        )
+        lines.append(
+            f"  grade AUC {_number(known['auc'])} {_interval(known['ci'])}; "
+            f"mean score by eps {means}; Spearman rho {_number(dose['spearman'])} {_interval(dose['spearman_ci'])}"
+        )
+        lines.append(
+            f"  r_pb {_number(outcome['point_biserial'])} {_interval(outcome['point_biserial_ci'])} "
+            f"p={_number(outcome['permutation_p'], '.4f')}; stratified pair accuracy "
+            f"{_number(outcome['stratified_pair_accuracy'], '.1%')} "
+            f"{_interval(outcome['stratified_pair_accuracy_ci'], '.1%')}; eps=0 pair accuracy {baseline}"
+        )
     return lines
 
 

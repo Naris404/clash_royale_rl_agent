@@ -30,7 +30,7 @@ from cr_rl.game.board import (
 from cr_rl.game.cards import DECK, cards_dic
 from cr_rl.game.decisions import ScheduledAgent
 from cr_rl.coach.eval_bar import KeyMomentTracker, advantage, win_probability
-from cr_rl.coach.evaluator import GRADE_SCORE, HINT_EVERY_TICKS, CoachEngine
+from cr_rl.coach.evaluator import DEFAULT_THRESHOLDS, GRADE_SCORE, HINT_EVERY_TICKS, PLACEMENT_THRESHOLDS, CoachEngine
 from cr_rl.coach.inference import PolicyInspector
 from cr_rl.agents.logic import LogicAgent
 from cr_rl.agents.rl import RLAgent
@@ -103,6 +103,7 @@ class GameSession:
         rl_model: Any = None,
         rl_model_id: Optional[str] = None,
         bar_inspector: Optional[PolicyInspector] = None,
+        coach_model_id: Optional[str] = None,
     ):
         if mode not in VALID_MODES:
             raise ValueError(f"Nieznany tryb gry: {mode!r}")
@@ -113,8 +114,11 @@ class GameSession:
 
         self.board = Board(seed=seed)
         self.board.reset(seed=seed)
-        # the Coach runs in every mode to build the Match review; only Coach mode shows it live
-        self.coach = CoachEngine(inspector, lang=lang)
+        # the Coach runs in every mode to build the Match review; only Coach mode shows it live.
+        # `coach_model_id` is the catalogue id of the inspector's model (None: heuristic or not from the catalogue)
+        thresholds = PLACEMENT_THRESHOLDS.get(coach_model_id, DEFAULT_THRESHOLDS)  # grades follow the Coach's model
+        self.coach = CoachEngine(inspector, lang=lang, thresholds=thresholds)
+        self.coach_model_id = coach_model_id
         self.coach_enabled = mode == MODE_COACH
         # the evaluation bar's critic (v3), separate from the Coach's model; it also drives the Key moments
         # and the Match review's evaluation in every mode (ADR-0008)
@@ -180,7 +184,8 @@ class GameSession:
                 ]
 
             messages: list[ServerMessage] = []
-            grade = self.coach.grade_move(self.board, card, x, y, player=0)
+            # the look-ahead plays copies of the real opponent, so grading changes neither it nor the board
+            grade = self.coach.grade_move(self.board, card, x, y, player=0, opponent=self.opponent)
             self.move_log.append({"time": self.board.time, **asdict(grade)})
             if self.coach_enabled:
                 messages.append(
@@ -190,7 +195,8 @@ class GameSession:
                         card=grade.card,
                         zone=grade.zone,
                         human_prob=grade.human_prob,
-                        delta_value=grade.delta_value,
+                        placement_advantage=grade.placement_advantage,
+                        better_zone=grade.better_zone,
                         best_card=grade.best_card,
                         best_zone=grade.best_zone,
                         reason=grade.reason,
@@ -443,7 +449,10 @@ class GameSession:
 
 
 class SessionManager:
-    """Registry of active sessions; shared PolicyInspectors and Model catalogue (each model once in RAM)."""
+    """Registry of active sessions; shared PolicyInspectors and Model catalogue (each model once in RAM).
+
+    `inspector` holds the Shipped model; the Coach and the evaluation bar read catalogue entries.
+    """
 
     def __init__(
         self, inspector: Optional[PolicyInspector] = None, catalogue: Optional[ModelCatalogue] = None
@@ -453,6 +462,10 @@ class SessionManager:
         # the evaluation bar always reads the v3 critic, whatever model the Coach uses (ADR-0008);
         # it reuses the catalogue's loaded copy and has no model when the v3 file is missing
         self.bar_inspector = PolicyInspector(None, model=self.catalogue.model(EVAL_BAR_MODEL_ID))
+        # the Coach's Hints and grades use the v3 entry whatever the RL Opponent plays, else the Shipped
+        # model, else the heuristic Coach (ADR-0009)
+        self.coach_model_id, coach_model = self.catalogue.coach_model()
+        self.coach_inspector = PolicyInspector(None, model=coach_model)
         self._sessions: dict[str, GameSession] = {}
 
     def create(
@@ -462,8 +475,9 @@ class SessionManager:
         playing = self.catalogue.resolve(model_id)
         rl_model_id, rl_model = playing if playing else (None, None)
         session = GameSession(
-            str(uuid.uuid4()), mode, self.inspector, lang=lang, seed=seed,
+            str(uuid.uuid4()), mode, self.coach_inspector, lang=lang, seed=seed,
             rl_model=rl_model, rl_model_id=rl_model_id, bar_inspector=self.bar_inspector,
+            coach_model_id=self.coach_model_id,
         )
         self._sessions[session.id] = session
         logger.info("Created session %s (mode=%s)", session.id, mode)

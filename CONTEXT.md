@@ -111,8 +111,25 @@ Move suggestions and post-hoc move grades surfaced during a session; heuristic
 _Avoid_: assistant, advisor
 
 **Hint**:
-A proactive coach suggestion for the next move.
+A proactive coach suggestion for the next move, from the Coach's model (the v3 model, ADR-0009).
 _Avoid_: tip, recommendation
+
+**Move grade**:
+The Coach's verdict on a card the player just played: *best* when its model's policy would play the
+same move, otherwise blunder, inaccuracy or good by the move's Placement advantage against the Coach
+model's thresholds (ADR-0010).
+_Avoid_: move score (that is the grade's number), rating
+
+**Placement advantage**:
+How much better a played card stands 3 s later than the same card would at the average of its legal
+zones: V(move) minus the mean V over the card's zones, each from a copy of the board where the
+player waits and a copy of the opponent keeps playing. It judges where the card went, not which card.
+_Avoid_: ΔV, value change, evaluation change
+
+**Better placement**:
+The legal zone of the played card with the highest V in that comparison, shown when it is not the
+move's own zone and beats the move.
+_Avoid_: best move (that is the policy's own choice), correct zone
 
 **Key moment**:
 A large swing of the evaluation bar's win chance between two Hints, surfaced to the player:
@@ -127,14 +144,19 @@ _Avoid_: eval, score, value (that is V(s) from one side)
 
 **Match review**:
 The post-match screen and its data: the result, the evaluation bar's win chance over the match
-with its Key moments, and every move the player made with its grade, the Coach's evaluation before
-and after, and the agent's move from the same position.
+with its Key moments, and every move the player made with its grade, Placement advantage and Better
+placement, and the agent's move from the same position.
 _Avoid_: summary, game report
 
 **Noisy proxy**:
 The stand-in for a human player in the Coach validation: the rule-based bot, each of whose plays is
 replaced with probability ε by a uniformly random legal play, so its skill is known and adjustable.
 _Avoid_: human proxy, simulated human, ε-LogicAgent (that is a Training opponent)
+
+**Hinted proxy**:
+The rule-based bot, each of whose plays is replaced with probability p by the Coach's Hint, in the Hint
+check: it measures whether following the Hints wins more matches (ADR-0009).
+_Avoid_: coached bot, the bot with the coach enabled (that is an Opponent)
 
 **Opponent**:
 Who the human plays against: the rule-based bot, the RL policy (a model from the
@@ -155,13 +177,14 @@ _Avoid_: new model
 
 **v3 model**:
 A v2 Final model fine-tuned further by self-play against Past selves and Exploiters.
-It is v2 plus a fine-tuning stage, not a new architecture.
+It is v2 plus a fine-tuning stage, not a new architecture. It is the Coach's model: the Coach's
+Hints and grades (ADR-0009) and the evaluation bar (ADR-0008) read it.
 _Avoid_: v2.1, retrained model
 
 **Shipped model**:
 The v2 checkpoint chosen by the selection protocol (ADR-0002) that passed the Ship
-gate. It is the default RL Opponent and the model behind the Coach's Hints and grades
-(the evaluation bar reads the v3 model, ADR-0008).
+gate. It is the default RL Opponent; the Coach uses it only when the v3 model is
+unavailable (ADR-0009).
 _Avoid_: best model, default model
 
 **Model catalogue**:

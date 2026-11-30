@@ -137,7 +137,8 @@ export interface Feedback {
   card: string;
   zone: number;
   human_prob?: number | null;
-  delta_value?: number | null;
+  placement_advantage?: number | null; // V(move) − mean V over the card's legal zones, 3 s later
+  better_zone?: number | null; // Better placement of the same card; null when the move's own zone is best
   best_card?: string | null;
   best_zone?: number | null;
   reason: string;
@@ -162,9 +163,8 @@ export interface MoveLogEntry {
   grade: Grade;
   score: number;
   human_prob?: number | null;
-  value_before?: number | null; // evaluation before the move; null without a trained model
-  value_after?: number | null;
-  delta_value?: number | null;
+  placement_advantage?: number | null; // null without a trained model
+  better_zone?: number | null;
   best_card?: string | null; // the agent's move from the same position; null when it would wait
   best_zone?: number | null;
   best_prob?: number | null;

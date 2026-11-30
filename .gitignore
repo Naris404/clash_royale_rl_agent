@@ -66,6 +66,7 @@ runs/
 # The v3 plan also keeps its Arrows results, Reference pool scores, Exploiter records and Coach check (ADR-0007).
 # The Coach validation keeps its results.json; its per-move moves.jsonl stays local.
 # The Eval bar check keeps its results.json; its traces.jsonl and figures/ stay local (cr-rl-eval-bar --plots-only).
+# The Hint check keeps its results.json.
 experiment_runs/*
 !experiment_runs/final_configuration/
 !experiment_runs/ablations/
@@ -73,12 +74,14 @@ experiment_runs/*
 !experiment_runs/arrows/
 !experiment_runs/coach_validation/
 !experiment_runs/eval_bar/
+!experiment_runs/hint_check/
 experiment_runs/final_configuration/*
 experiment_runs/ablations/*
 experiment_runs/v3/*
 experiment_runs/arrows/*
 experiment_runs/coach_validation/*
 experiment_runs/eval_bar/*
+experiment_runs/hint_check/*
 !experiment_runs/final_configuration/results.json
 !experiment_runs/ablations/results.json
 !experiment_runs/v3/results.json
@@ -87,6 +90,7 @@ experiment_runs/eval_bar/*
 !experiment_runs/arrows/results.json
 !experiment_runs/coach_validation/results.json
 !experiment_runs/eval_bar/results.json
+!experiment_runs/hint_check/results.json
 !experiment_runs/final_configuration/*/
 !experiment_runs/ablations/*/
 !experiment_runs/v3/*/
