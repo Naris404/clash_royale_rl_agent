@@ -114,6 +114,23 @@ _Avoid_: assistant, advisor
 A proactive coach suggestion for the next move, from the Coach's model (the v3 model, ADR-0009).
 _Avoid_: tip, recommendation
 
+**Move grade**:
+The Coach's verdict on a card the player just played: *best* when its model's policy would play the
+same move, otherwise blunder, inaccuracy or good by the move's Placement advantage against the Coach
+model's thresholds (ADR-0010).
+_Avoid_: move score (that is the grade's number), rating
+
+**Placement advantage**:
+How much better a played card stands 3 s later than the same card would at the average of its legal
+zones: V(move) minus the mean V over the card's zones, each from a copy of the board where the
+player waits and a copy of the opponent keeps playing. It judges where the card went, not which card.
+_Avoid_: ΔV, value change, evaluation change
+
+**Better placement**:
+The legal zone of the played card with the highest V in that comparison, shown when it is not the
+move's own zone and beats the move.
+_Avoid_: best move (that is the policy's own choice), correct zone
+
 **Key moment**:
 A large swing of the evaluation bar's win chance between two Hints, surfaced to the player:
 live in Coach mode and in the Match review in every mode (ADR-0008).
@@ -127,8 +144,8 @@ _Avoid_: eval, score, value (that is V(s) from one side)
 
 **Match review**:
 The post-match screen and its data: the result, the evaluation bar's win chance over the match
-with its Key moments, and every move the player made with its grade, the Coach's evaluation before
-and after, and the agent's move from the same position.
+with its Key moments, and every move the player made with its grade, Placement advantage and Better
+placement, and the agent's move from the same position.
 _Avoid_: summary, game report
 
 **Noisy proxy**:

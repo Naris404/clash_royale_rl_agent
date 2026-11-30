@@ -42,8 +42,7 @@ At p = 1, v3's Hints win more against v2 (58.0% against 36.5%), v3 (49.0% agains
   the Coach's model, such as grade thresholds, keys on this id.
 - The Coach reuses the catalogue's loaded v3 model, so v3 is in memory once for the Coach, the evaluation
   bar and the RL Opponent.
-- Move grades use the Coach's model too, so their ΔV now comes from v3's value function. The Coach
-  validation found v3's ΔV grades weaker than v2's at separating won from lost matches, and the fixed
-  thresholds −0.20 / −0.10 were set for v2, so the grading has to be set for the Coach's model.
+- Move grades use the Coach's model too. v3's ΔV grades were weaker than v2's, so grades moved to the
+  Placement advantage with per-model thresholds keyed on `coach_model_id` (ADR-0010).
 - The Hinted proxy is `LogicAgent` plus Hints, not a human: the check shows the Hints are worth following
   for a player like it, not how much a human gains.

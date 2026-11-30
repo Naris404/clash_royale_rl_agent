@@ -30,7 +30,7 @@ from cr_rl.game.board import (
 from cr_rl.game.cards import DECK, cards_dic
 from cr_rl.game.decisions import ScheduledAgent
 from cr_rl.coach.eval_bar import KeyMomentTracker, advantage, win_probability
-from cr_rl.coach.evaluator import GRADE_SCORE, HINT_EVERY_TICKS, CoachEngine
+from cr_rl.coach.evaluator import DEFAULT_THRESHOLDS, GRADE_SCORE, HINT_EVERY_TICKS, PLACEMENT_THRESHOLDS, CoachEngine
 from cr_rl.coach.inference import PolicyInspector
 from cr_rl.agents.logic import LogicAgent
 from cr_rl.agents.rl import RLAgent
@@ -116,7 +116,8 @@ class GameSession:
         self.board.reset(seed=seed)
         # the Coach runs in every mode to build the Match review; only Coach mode shows it live.
         # `coach_model_id` is the catalogue id of the inspector's model (None: heuristic or not from the catalogue)
-        self.coach = CoachEngine(inspector, lang=lang)
+        thresholds = PLACEMENT_THRESHOLDS.get(coach_model_id, DEFAULT_THRESHOLDS)  # grades follow the Coach's model
+        self.coach = CoachEngine(inspector, lang=lang, thresholds=thresholds)
         self.coach_model_id = coach_model_id
         self.coach_enabled = mode == MODE_COACH
         # the evaluation bar's critic (v3), separate from the Coach's model; it also drives the Key moments
@@ -183,7 +184,8 @@ class GameSession:
                 ]
 
             messages: list[ServerMessage] = []
-            grade = self.coach.grade_move(self.board, card, x, y, player=0)
+            # the look-ahead plays copies of the real opponent, so grading changes neither it nor the board
+            grade = self.coach.grade_move(self.board, card, x, y, player=0, opponent=self.opponent)
             self.move_log.append({"time": self.board.time, **asdict(grade)})
             if self.coach_enabled:
                 messages.append(
@@ -193,7 +195,8 @@ class GameSession:
                         card=grade.card,
                         zone=grade.zone,
                         human_prob=grade.human_prob,
-                        delta_value=grade.delta_value,
+                        placement_advantage=grade.placement_advantage,
+                        better_zone=grade.better_zone,
                         best_card=grade.best_card,
                         best_zone=grade.best_zone,
                         reason=grade.reason,

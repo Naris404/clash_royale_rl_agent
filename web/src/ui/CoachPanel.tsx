@@ -1,5 +1,5 @@
 import type { GameStore } from "../game/store";
-import { formatAdvantage, formatTime, Lang, Strings } from "../i18n";
+import { betterPlacement, formatAdvantage, formatTime, gradeLabel, Lang, Strings } from "../i18n";
 
 interface Props {
   store: GameStore;
@@ -7,9 +7,10 @@ interface Props {
   strings: Strings;
 }
 
-/** Coach panel: hint, position eval bar, key moments. */
+/** Coach panel: hint, the last move's grade, position eval bar, key moments. */
 export function CoachPanel({ store, lang, strings }: Props) {
   const hint = store.hint;
+  const feedback = store.lastFeedback;
   const winProb = hint?.win_prob;
   const advantage = hint?.advantage;
 
@@ -36,6 +37,18 @@ export function CoachPanel({ store, lang, strings }: Props) {
           <div className="coach-hint-reason">{strings.coach_waiting}</div>
         )}
       </div>
+
+      {feedback && (
+        <div className="coach-last-move">
+          <div className="eval-label">{strings.last_move}</div>
+          <div className={`grade-${feedback.grade}`}>
+            {gradeLabel(feedback.grade, lang)} — {feedback.card}
+          </div>
+          {feedback.grade !== "best" && feedback.better_zone != null && (
+            <div className="coach-hint-reason">{betterPlacement(feedback.card, feedback.better_zone, lang)}</div>
+          )}
+        </div>
+      )}
 
       {winProb != null && advantage != null && (
         <div className="eval-section" title={`${strings.eval_bar_tooltip} (${Math.round(winProb * 100)}%)`}>

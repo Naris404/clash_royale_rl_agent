@@ -1,5 +1,5 @@
 import type { Toast } from "../game/store";
-import { gradeLabel, zoneLabel, Strings } from "../i18n";
+import { betterPlacement, gradeLabel, Strings } from "../i18n";
 
 interface Props {
   toasts: Toast[];
@@ -20,8 +20,8 @@ export function Toasts({ toasts, lang, strings }: Props) {
       {toasts.map((toast) => {
         const fb = toast.feedback;
         const better =
-          fb.best_card && (fb.grade === "blunder" || fb.grade === "inaccuracy")
-            ? ` ${strings.better_was} ${fb.best_card} (${zoneLabel(fb.best_zone, lang)})`
+          fb.better_zone != null && (fb.grade === "blunder" || fb.grade === "inaccuracy")
+            ? ` ${betterPlacement(fb.card, fb.better_zone, lang)}`
             : "";
         return (
           <div key={toast.id} className={`toast ${GRADE_CLASS[fb.grade] ?? ""}`}>

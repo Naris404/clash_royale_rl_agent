@@ -657,7 +657,8 @@ button {
   font-size: 1.05rem;
 }
 
-.coach-hint {
+.coach-hint,
+.coach-last-move {
   background: var(--panel-2);
   border-radius: 10px;
   padding: 10px 12px;

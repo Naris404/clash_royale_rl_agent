@@ -94,7 +94,7 @@ def test_the_same_seed_gives_the_same_match_record(untrained_model_path, opponen
     assert first["moves"]
     assert first == play_match(spec, opponent, coaches, max_steps=150)
     signal = first["moves"][0]["coach"]["u"]
-    assert set(signal) == {"delta_v", "is_best", "human_prob"}
+    assert set(signal) == {"placement_advantage", "is_best", "human_prob"}
 
 
 class _CheckingCoach:
@@ -104,10 +104,10 @@ class _CheckingCoach:
         self.coach = coach
         self.unplayed: list[bool] = []
 
-    def grade_move(self, board: Board, card: str, x: float, y: float, player: int = 0):
+    def grade_move(self, board: Board, card: str, x: float, y: float, player: int = 0, opponent=None):
         in_hand = board.card_in_hand(player, card)
         self.unplayed.append(in_hand and board.elixir[player] >= cards_dic[card]["elisir"])
-        return self.coach.grade_move(board, card, x, y, player=player)
+        return self.coach.grade_move(board, card, x, y, player=player, opponent=opponent)
 
 
 def test_every_move_is_graded_before_it_is_played(untrained_model_path):
@@ -137,7 +137,7 @@ class TestCalibration:
         assert thresholds.blunder == pytest.approx(-0.8)
         assert thresholds.inaccuracy == pytest.approx(-0.5)
 
-    def test_needs_delta_values(self):
+    def test_needs_advantages(self):
         with pytest.raises(ValueError):
             calibrate(np.array([]))
 
@@ -219,7 +219,7 @@ def test_tiny_run_saves_valid_results(tiny_run, tmp_path):
         "settings", "checkpoint_metadata", "matches_without_moves", "calibration",
         "manipulation_check", "metrics", "matches",
     } <= set(saved)
-    assert set(saved["metrics"]["u"]) == {"known_groups_delta_v", "fixed", "calibrated"}
+    assert set(saved["metrics"]["u"]) == {"known_groups_advantage", "calibrated"}
     calibrated = saved["metrics"]["u"]["calibrated"]
     assert set(calibrated) == {
         "thresholds", "known_groups", "dose_response", "outcome", "grade_distribution_epsilon_0",
