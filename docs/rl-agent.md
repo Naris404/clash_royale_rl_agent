@@ -669,7 +669,7 @@ A = V(s from the player's view) − V(s from the opponent's view), and the win c
 with k = `EVAL_BAR_SLOPE` = 1.676 (`cr_rl/coach/eval_bar.py`), fitted by `cr-rl-eval-bar` on the
 Selection seeds as a logistic regression without intercept, so A = 0 maps to 50%. A is antisymmetric:
 swapping the players negates it. The Hint message carries `advantage` and `win_prob` next to `value`
-(V(s) of the Coach's model, the model whose ΔV grades the moves).
+(V(s) of the Coach's model, the model whose Placement advantage grades the moves).
 
 The bar's fill is p, anchored at the middle (0.5 = empty, green above for the player, red below), with
 no per-match rescaling; under it the panel shows A as a signed number like a chess engine (`+0.80`,
@@ -684,8 +684,8 @@ not only in Coach mode. A Key moment is a swing of p between two samples of at l
 (+18 pts)". Coach mode sends each Key moment live (`key_moment` with `swing` and `note`); every mode lists
 the five largest in the Match review (`time`, `swing`, `win_prob`, `note`). The review's evaluation graph
 plots the same samples (`evaluation`: `time`, `win_prob`) on a 0–100% axis with a dashed line at 50%,
-and puts each move's dot on that line at the move's time. The moves' grades and ΔV still come from the
-Coach's model. Without the v3 model there are no samples: no Key moments, no graph (the review says the
+and puts each move's dot on that line at the move's time. The moves' grades and Placement advantages
+still come from the Coach's model (ADR-0010). Without the v3 model there are no samples: no Key moments, no graph (the review says the
 graph needs the v3 model), and the panel hides its Key moments with the bar.
 
 The bar used to stretch V(s) of the Coach's model between the lowest and highest value seen so far in
@@ -845,43 +845,52 @@ How to read the result:
 
 #### Coach thresholds
 
-V(s) is on the outcome scale (V ≈ 2 · P(win) − 1 at the start of the match, so a drop of 0.2 is about
-10 points of win chance). The Coach grades a player's move by the value change ΔV it causes. It used
-to flag a Key moment when V moved by at least a threshold between two Hints (every 0.5 s); Key moments
-now follow the evaluation bar's win chance instead (see [Key-moment threshold](#key-moment-threshold)
-below):
+The Coach grades a move it would not play itself by its **Placement advantage** (ADR-0010): from copies
+of the board, the move goes in as a pending play at its exact position, and so does the same card at the
+aim of each of its legal zones; each copy plays 30 ticks (3 s, `PLACEMENT_ROLLOUT_TICKS`) with the player
+waiting and a copy of the opponent acting, and the advantage is V(move) − mean V over the card's zones,
+read with the Coach's model from the player's view. The zone with the highest V is the **Better
+placement**, reported when it is not the move's own zone and beats the move. The server passes the
+session's player 1 (`LogicAgent`, or the RL Opponent as a `ScheduledAgent` twin sharing the frozen
+model); without an opponent a fresh `LogicAgent` acts. Grading costs 26.4 ms per move on one thread
+(p95 39.8 ms; 247 moves of 15 Selection-seed matches against `LogicAgent`, `RandomAgent` and v3).
 
-| Constant | env-v1 (tower-HP scale) | v2 |
-|---|---|---|
-| `BLUNDER_DELTA_V` | −0.02 | **−0.20** |
-| `INACCURACY_DELTA_V` | −0.005 | **−0.10** |
-| `KEY_MOMENT_DELTA_V` | 0.01 | 0.20, replaced by `KEY_MOMENT_SWING` = **0.115** on the win-chance scale |
-| `BLUNDER_PROB` / `INACCURACY_PROB` | 0.05 / 0.20 | removed |
+A move the policy would play itself is still *best*; otherwise it is a blunder at or below the blunder
+threshold, an inaccuracy at or below the inaccuracy threshold, and good above both. `classify_grade()`
+applies this rule to any `GradeThresholds(blunder, inaccuracy)`. Each Coach model has its own thresholds,
+`PLACEMENT_THRESHOLDS` in `cr_rl/coach/evaluator.py`, keyed by Model catalogue id; v3 is the default:
 
-A move the policy would play itself is still *best*. The policy-probability cutoffs are removed: the v2
-policy puts almost all its mass on one or two of 53 actions, so the median `LogicAgent` move gets
-probability 0.002 and 82% of them would have been blunders by probability alone. `classify_grade()`
-applies this rule to any `GradeThresholds(blunder, inaccuracy)`; the product Coach (the server) uses the
-default, the fixed v2 values −0.20 / −0.10.
+| Coach model (catalogue id) | Blunder | Inaccuracy | Median Placement advantage |
+|---|---|---|---|
+| v3 (`v3`) | **−0.0616** | **−0.0129** | +0.044 |
+| v2 Shipped model (`shipped`) | **−0.0703** | **−0.0189** | +0.024 |
 
-**Where the fixed values come from.** They were set by hand from a first, smaller measurement:
-`LogicAgent` against `LogicAgent`, seeds 0–49, 969 moves graded by the v2 Shipped model
-(`models/stats/coach_validation.json`, committed as a historical record; the current code no longer
-writes or reads it). There ΔV of a move had p5 −0.275, p20 −0.127, median −0.002 and p95 +0.269, so
-−0.20 / −0.10 sit between p5 and p20. The V swing between Hints had median 0.007 and p95 0.158, which
-gave about 12.7 Key moments per match with the 0.20 threshold instead of about 160 with the old one.
+**Where they come from.** They are the 0.10 and 0.25 quantiles of the Placement advantage over the
+Noisy proxy's moves at ε = 0 (pure `LogicAgent` play) on the 100 Selection seeds against all four
+opponents of the [Coach validation](#coach-validation) (400 matches, 6,771 moves): a blunder is as rare as
+LogicAgent's worst 10% of placements. Calibration uses only Selection seeds, so the Report seeds that
+measure the grades never set them. `cr-rl-coach-validate` computes them (`calibration` in its
+`results.json`). The values above were computed from the replay of the same design that chose the signal
+(see [Coach validation](#coach-validation)); the repo's grader reproduces that replay's Placement advantage
+exactly (all 240 values of 8 calibration matches, both models). The full rerun of the command with this
+code was stopped by low memory at 3,300 of 4,400 matches, so `experiment_runs/coach_validation/results.json`
+still holds the earlier ΔV run until the command is rerun.
 
-**Calibrated thresholds.** [Coach validation](#coach-validation) gives each Coach model its own
-thresholds: the 0.10 and 0.25 quantiles of ΔV over the Noisy proxy's moves at ε = 0 (pure
-`LogicAgent` play) on the 100 Selection seeds against all four opponents (400 matches, 6,771 moves).
-The quantiles were chosen because they reproduce the hand-set v2 values: v2 calibrates to −0.205 /
-−0.096. The same rule then gives v3 thresholds of the same meaning on its own value scale, −0.144 /
-−0.040 (its median ΔV is +0.073 against v2's −0.002). Calibration uses only Selection seeds, so the
-Report seeds that measure the thresholds never set them.
+**Earlier ΔV thresholds.** Before ADR-0010 the grade used ΔV = V(after the play and 3 passive ticks) −
+V(before), with the hand-set v2 thresholds −0.20 / −0.10 (V is about 2 · P(win) − 1, so −0.20 is about
+10 points of win chance). They came from `LogicAgent` against `LogicAgent`, seeds 0–49, 969 moves graded by
+the v2 Shipped model (`models/stats/coach_validation.json`, kept as a historical record), where ΔV had p5
+−0.275, p20 −0.127 and median −0.002. The 0.10 / 0.25 quantile rule was chosen because it reproduced them
+on the validation design (v2 −0.205 / −0.096, v3 −0.144 / −0.040); the same rule now sets the
+Placement-advantage thresholds. The policy-probability cutoffs `BLUNDER_PROB` / `INACCURACY_PROB` were
+removed earlier: the v2 policy puts almost all its mass on one or two of 53 actions, so the median
+`LogicAgent` move gets probability 0.002. Key moments used a ΔV threshold too, `KEY_MOMENT_DELTA_V` = 0.20;
+they now follow the evaluation bar's win chance (see [Key-moment threshold](#key-moment-threshold) below).
 
-**Command.** `cr-rl-coach-validate --workers 12` plays the whole design and writes
+**Command.** `cr-rl-coach-validate --workers 5` plays the whole design and writes
 `experiment_runs/coach_validation/results.json` (committed) and `moves.jsonl` (every graded move with
-its raw ΔV, whether it is the policy's own choice and its policy probability; gitignored). The defaults
+its raw Placement advantage, whether it is the policy's own choice and its policy probability;
+gitignored). Each worker holds both models; on a 15.4 GB laptop 12 workers ran out of memory. The defaults
 are the full design; the flags exist for smaller or other runs:
 
 | Flag | Default | Meaning |
@@ -1100,10 +1109,42 @@ How to read the result:
   deviation of about 0.20 (v2) and 0.21 (v3) on the Report moves, so the expected cost of one random move
   is about a tenth of the noise in its grade, and even an accurate per-move grader would reach only a low
   AUC here. The estimate assumes the cost is spread evenly over the moves.
-- **The product Coach keeps the v2 Shipped model with the fixed thresholds −0.20 / −0.10.** Calibration
-  reproduces them for v2 (−0.205 / −0.096) and moves none of its pooled metrics by more than 0.003, and
-  v3 is not an alternative. The proxy is `LogicAgent` plus random noise, not a human, so the numbers bound
-  what the grades can do for players like it; they are not a human-labelled benchmark.
+- **ΔV no longer grades moves.** For ΔV, calibration reproduced the fixed v2 thresholds (−0.205 / −0.096)
+  and moved none of v2's pooled metrics by more than 0.003, and v3's ΔV was no alternative. Because ΔV
+  cannot tell a good move from a random one, the Coach now grades by the Placement advantage (below,
+  ADR-0010). The proxy is `LogicAgent` plus random noise, not a human, so the numbers bound what the
+  grades can do for players like it; they are not a human-labelled benchmark.
+
+**Placement advantage (ADR-0010).** The ΔV results above led to a replay of the same design with other
+signals (all 4,400 matches; the opponent copied and acting in the look-ahead, the player waiting; horizons
+0.3, 1, 3, 5 and 10 s; 300 bootstrap resamples). ΔV stays at a move AUC of 0.49–0.55 at every horizon.
+Comparing the move with the card's other legal zones reads the move far better; v3's best horizon is 3 s
+and 10 s its worst. Move AUC is on the raw signal (`LogicAgent` > random, 0 < ε < 1); pair accuracy and
+Spearman ρ use grades with each model's calibrated thresholds:
+
+| Coach | Signal | Move AUC | Stratified pair accuracy | Spearman ρ (ε, match grade) |
+|---|---|---|---|---|
+| v2 | ΔV, 0.3 s passive (the old grade) | 0.496 [0.491, 0.500] | 72.2% [70.1, 74.4] | −0.244 |
+| v2 | Placement advantage, 3 s | 0.609 [0.604, 0.613] | 69.8% [67.6, 71.9] | −0.307 |
+| v3 | ΔV, 0.3 s passive (the old grade) | 0.531 [0.526, 0.535] | 43.9% [41.7, 46.1] | −0.224 |
+| v3 | Placement advantage, 0.3 s | 0.623 [0.617, 0.627] | 47.6% [45.3, 49.8] | −0.204 |
+| v3 | Placement advantage, 1 s | 0.609 [0.604, 0.613] | 49.2% [46.9, 51.6] | −0.151 |
+| v3 | **Placement advantage, 3 s (the grade)** | **0.661 [0.656, 0.666]** | 53.1% [50.9, 55.5] | **−0.428** |
+| v3 | Placement advantage, 5 s | 0.610 [0.605, 0.614] | 53.5% [51.4, 55.9] | −0.207 |
+| v3 | Placement advantage, 10 s | 0.555 [0.550, 0.561] | 54.6% [52.6, 56.7] | +0.082 |
+
+- **The grade now reads the move.** With v3 a `LogicAgent` placement beats a random one in 66% of pairs,
+  against 53% for ΔV, and the match grade falls most steeply with ε (ρ −0.43).
+- **It no longer points the wrong way, but it does not predict the winner much.** v3's pair accuracy rises
+  from 43.9% to 53.1%; the grade judges single placements, and the match outcome depends far more on the
+  state of the match (see the per-move skill estimate above).
+- **Longer look-aheads read the match's future, not the move**: they raise pair accuracy but lower move AUC.
+- **It grades placement only.** Every zone in the comparison plays the same card at the same moment, so a
+  wrong card or a play that should have waited is not judged; the Hint still shows the policy's own move.
+
+These rows come from the replay scripts, not from `results.json`; rerunning `cr-rl-coach-validate`
+(stopped by low memory at 3,300 of 4,400 matches with this code) writes the same signal with 2,000
+resamples.
 
 ### Eval bar check
 
@@ -1290,3 +1331,4 @@ Facts about the current code and the v2 results that limit what they show:
 | 2026-11-29 | [Evaluation bar](#evaluation-bar) (ADR-0008): the bar shows the win chance σ(1.676 · A) of the v3 Critic advantage A = V(player) − V(opponent) instead of the Coach model's V(s) min-max stretched over the match; the Hint carries `advantage` and `win_prob`, the panel shows A as a signed number, and `/api/health` reports `eval_bar_available`. Hints, grades and Key moments are unchanged. Observation and action layout unchanged. |
 | 2026-11-29 | Key moments and the Match review follow the [Evaluation bar](#evaluation-bar) (#90): the server samples the bar's win chance every 0.5 s in every mode; a Key moment is a swing of at least `KEY_MOMENT_SWING` = 0.115 ([measured](#key-moment-threshold) from the Eval bar check traces), noted in points of win chance; `key_moment` carries `swing` instead of `delta_value`, the review's Key moments carry `swing` and `win_prob`, and its `evaluation` samples carry `win_prob` instead of `value`, plotted 0–100%. `KEY_MOMENT_DELTA_V` and the Coach's `KeyMomentTracker` are removed (the tracker moved to `cr_rl/coach/eval_bar.py`). Grades and ΔV unchanged. Observation and action layout unchanged. |
 | 2026-11-29 | [Eval bar check](#eval-bar-check): `cr-rl-eval-bar` plays the Coach validation's design (Selection and Report seeds) reading both Critics every 0.5 s and compares the old bar, raw V0, the Critic advantage A and tower HP (pair accuracy over time, increment over tower HP and crowns, start, role-swap and lane-flip checks), fits the map σ(k·A) on the Selection seeds (k = 1.676 for v3, `EVAL_BAR_SLOPE`) and measures its calibration on the Report seeds; writes `experiment_runs/eval_bar/results.json` (committed) and the thesis figures (`--plots-only`). `cr_rl.stats.metrics` gains `StratifiedPairs`, `fit_logistic` and the reliability helpers. Observation and action layout unchanged. |
+| 2026-11-30 | Move grades from the Placement advantage (ADR-0010): `CoachEngine.grade_move` takes the `opponent` and grades a non-best move by V(move) − mean V over the card's legal zones, each after 3 s (`PLACEMENT_ROLLOUT_TICKS` = 30) with the player waiting and a copy of the opponent acting; per-model `PLACEMENT_THRESHOLDS` (`v3` −0.0616 / −0.0129, default; `shipped` −0.0703 / −0.0189) replace `BLUNDER_DELTA_V` / `INACCURACY_DELTA_V`; the server passes the session's player 1. Wire: `feedback` and the review's `move_log` carry `placement_advantage` and `better_zone` instead of `delta_value` (the move log also drops `value_before` / `value_after`); the review ranks strongest and weakest moves by Placement advantage; the Coach panel shows the last move's grade and its Better placement. `cr-rl-coach-validate` grades with the new signal (results schema 3: `known_groups_advantage`, `advantage_percentiles`, no `fixed` threshold set). Observation and action layout unchanged. |

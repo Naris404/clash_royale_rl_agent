@@ -200,6 +200,28 @@ class TestGameSession:
         assert feedback.card == card
         assert len(session.move_log) == 1
 
+    def test_feedback_carries_the_placement_advantage_and_better_placement(self, untrained_model_path):
+        session = _session(MODE_COACH, untrained_model_path)
+        card = session.board.get_hand(0)[0]
+        (feedback,) = [m for m in session.handle_play(card, 9.0, 6.0) if m.type == "feedback"]
+        payload = feedback.model_dump()
+        assert "delta_value" not in payload
+        assert isinstance(payload["placement_advantage"], float)
+        assert payload["better_zone"] is None or payload["better_zone"] != payload["zone"]
+
+    @pytest.mark.parametrize("mode", [MODE_COACH, MODE_VS_BOT, MODE_VS_RL])
+    def test_moves_are_graded_against_the_sessions_opponent(self, mode, untrained_model_path, monkeypatch):
+        session = _session(mode, untrained_model_path)
+        grade_move, opponents = session.coach.grade_move, []
+
+        def spy(*args, **kwargs):
+            opponents.append(kwargs["opponent"])
+            return grade_move(*args, **kwargs)
+
+        monkeypatch.setattr(session.coach, "grade_move", spy)
+        session.handle_play(session.board.get_hand(0)[0], 9.0, 6.0)
+        assert opponents == [session.opponent]
+
     def test_handle_play_rejects_card_not_in_hand(self, inspector):
         session = GameSession("s5", MODE_COACH, inspector, seed=1)
         hand = session.board.get_hand(0)
@@ -276,8 +298,8 @@ class TestGameSession:
         move = _end_match(session).detail["move_log"][0]
         assert (move["time"], move["card"]) == (0.0, card)
         assert move["grade"] in {"best", "good", "inaccuracy", "blunder"}
-        assert move["value_before"] is None and move["value_after"] is None
-        assert move["delta_value"] is None and move["human_prob"] is None
+        assert move["placement_advantage"] is None and move["better_zone"] is None
+        assert move["human_prob"] is None
         assert move["best_card"] in DECK
         assert isinstance(move["best_zone"], int)
         assert move["reason"]
@@ -287,8 +309,8 @@ class TestGameSession:
         card = session.board.get_hand(0)[0]
         session.handle_play(card, 9.0, 6.0)
         move = _end_match(session).detail["move_log"][0]
-        assert move["value_before"] is not None and move["value_after"] is not None
-        assert move["delta_value"] == pytest.approx(move["value_after"] - move["value_before"])
+        assert isinstance(move["placement_advantage"], float)
+        assert move["better_zone"] is None or move["better_zone"] != move["zone"]
         assert 0.0 <= move["human_prob"] <= 1.0
         assert 0.0 <= move["best_prob"] <= 1.0
         assert move["best_card"] in DECK and isinstance(move["best_zone"], int)
@@ -341,7 +363,7 @@ class TestGameSession:
         assert all(m.type not in LIVE_COACH_MESSAGES for m in messages)
         (move,) = end.detail["move_log"]
         assert move["card"] == card
-        assert move["value_before"] is not None and move["delta_value"] is not None
+        assert move["placement_advantage"] is not None
         assert move["best_card"] in DECK and move["reason"]
         times = [sample["time"] for sample in end.detail["evaluation"]]
         assert len(times) == 3 and times == sorted(times)
@@ -383,14 +405,14 @@ class TestGameSession:
 
     @staticmethod
     def _logged(score: float, delta: float | None = None) -> dict:
-        return {"time": 0.0, "card": "Knight", "zone": 0, "grade": "good", "score": score, "delta_value": delta}
+        return {"time": 0.0, "card": "Knight", "zone": 0, "grade": "good", "score": score, "placement_advantage": delta}
 
     def _review_of(self, inspector, moves: list[dict]) -> dict:
         session = GameSession("s-review", MODE_COACH, inspector, seed=1)
         session.move_log.extend(moves)
         return _end_match(session).detail
 
-    def test_match_end_picks_strongest_and_weakest_by_evaluation_change(self, inspector):
+    def test_match_end_picks_strongest_and_weakest_by_placement_advantage(self, inspector):
         deltas = [0.05, -0.30, 0.20, 0.00, -0.10, 0.40, 0.10]
         detail = self._review_of(inspector, [self._logged(0.5, d) for d in deltas])
         assert detail["strongest"] == [5, 2, 6]
@@ -421,7 +443,7 @@ class TestGameSession:
             session.board.elixir[0] = 10.0
             session.handle_play(session.board.get_hand(0)[0], 9.0, 6.0 + i)
         detail = _end_match(session).detail
-        deltas = [m["delta_value"] for m in detail["move_log"]]
+        deltas = [m["placement_advantage"] for m in detail["move_log"]]
         assert [deltas[i] for i in detail["strongest"]] == sorted(deltas, reverse=True)[:2]
         assert [deltas[i] for i in detail["weakest"]] == sorted(deltas)[:2]
 

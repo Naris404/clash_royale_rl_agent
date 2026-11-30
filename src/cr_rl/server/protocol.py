@@ -154,7 +154,9 @@ class FeedbackMsg(BaseModel):
     card: str
     zone: int
     human_prob: Optional[float]
-    delta_value: Optional[float]
+    # V(move) − mean V over the card's legal zones, 3 s later with the opponent acting (ADR-0010)
+    placement_advantage: Optional[float]
+    better_zone: Optional[int]  # Better placement of the same card; None when the move's own zone is best
     best_card: Optional[str]
     best_zone: Optional[int]
     reason: str

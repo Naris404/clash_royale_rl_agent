@@ -60,3 +60,12 @@ class ScheduledAgent:
     def reset(self) -> None:
         self.agent.reset()
         self.schedule.reset()
+
+    def twin(self) -> ScheduledAgent:
+        """A copy with the same hold state that shares the wrapped agent, e.g. a frozen model.
+
+        Playing the twin never changes this agent; the wrapped agent must keep no state of its own.
+        """
+        twin = ScheduledAgent(self.agent, self.schedule.hold_ticks)
+        twin.schedule._hold_left = self.schedule._hold_left
+        return twin

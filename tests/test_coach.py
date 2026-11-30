@@ -5,22 +5,27 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from cr_rl.game.board import DEPLOY_ZONES, NUM_ACTIONS, NUM_ZONES
+from cr_rl.agents.logic import LogicAgent
+from cr_rl.agents.rl import RandomAgent
+from cr_rl.game.board import DEPLOY_ZONES, NUM_ACTIONS, NUM_ZONES, Board
+from cr_rl.game.decisions import NOOP_HOLD_TICKS, ScheduledAgent
 from cr_rl.coach.evaluator import (
-    BLUNDER_DELTA_V,
+    DEFAULT_THRESHOLDS,
     GRADE_BEST,
     GRADE_BLUNDER,
     GRADE_GOOD,
     GRADE_INACCURACY,
-    INACCURACY_DELTA_V,
+    PLACEMENT_THRESHOLDS,
     CoachEngine,
     GradeThresholds,
     classify_grade,
+    clone_agent,
     decode_action,
     encode_action,
     nearest_zone,
 )
 from cr_rl.coach.inference import PolicyEstimate, PolicyInspector
+from cr_rl.coach.validate import LOGIC, RANDOM, opponent_agent
 from scenario import new_board, set_hand
 
 
@@ -182,9 +187,8 @@ class TestNeuralPath:
         grade = coach.grade_move(board, "Knight", 3.0, 6.0, player=0)
         assert grade.grade in (GRADE_BEST, GRADE_GOOD, GRADE_INACCURACY, GRADE_BLUNDER)
         assert grade.human_prob is not None and 0.0 <= grade.human_prob <= 1.0
-        assert grade.value_before is not None
-        assert grade.value_after is not None
-        assert grade.delta_value == pytest.approx(grade.value_after - grade.value_before)
+        assert grade.placement_advantage is not None and np.isfinite(grade.placement_advantage)
+        assert grade.better_zone is None or board.zone_allows(0, "Knight", grade.better_zone)
 
     def test_best_move_graded_best(self, untrained_model_path):
         coach = CoachEngine(PolicyInspector(untrained_model_path))
@@ -197,67 +201,140 @@ class TestNeuralPath:
         assert grade.grade == GRADE_BEST
 
 
-class _FixedValueInspector:
-    """Stands in for the network: a policy that prefers noop, V = 0.5 before a move and `after` after it."""
+class _LeftLaneInspector:
+    """Stands in for the network: a policy that prefers noop, and V = 1 while the player has a troop in the left lane."""
 
     available = True
-
-    def __init__(self, after: float):
-        self.after = after
 
     def estimate(self, board, player=0):
         probs = np.zeros(NUM_ACTIONS)
         probs[0] = 1.0
-        return PolicyEstimate(action=0, probs=probs, value=0.5)
+        return PolicyEstimate(action=0, probs=probs, value=0.0)
 
-    def value(self, board, player=0):
-        return self.after
+    def values(self, boards, player=0):
+        return np.array([float(any(t.owner == player and t.x < LEFT_LANE_X for t in b.troops)) for b in boards])
 
 
-class TestOutcomeScaleGrading:
-    """A non-best move is graded by its value change alone, on the v2 outcome scale."""
+LEFT_LANE_X = 6.0
+KNIGHT_ZONES = 8  # back, mid, bridge and pull, each left and right
+LEFT_LANE_ZONES = 2  # mid-L and bridge-L stay left of LEFT_LANE_X for 3 s
 
-    @pytest.mark.parametrize(
-        ("delta_v", "expected"),
-        [(-0.05, GRADE_GOOD), (-0.15, GRADE_INACCURACY), (-0.25, GRADE_BLUNDER)],
-    )
-    def test_value_drop_sets_the_grade(self, delta_v, expected):
-        coach = CoachEngine(_FixedValueInspector(after=0.5 + delta_v))  # type: ignore[arg-type]
-        board = new_board()
-        board.elixir[0] = 10.0
-        set_hand(board, 0, ["Knight", "Giant", "Cannon", "Musketeer"])
-        grade = coach.grade_move(board, "Knight", *_zone_xy(0), player=0)
+
+class _Waiting:
+    def choose_action(self, board, player):
+        return 0
+
+
+def _knight_board() -> Board:
+    board = new_board()
+    board.elixir[0] = 10.0
+    set_hand(board, 0, ["Knight", "Giant", "Cannon", "Musketeer"])
+    return board
+
+
+def _zone_index(name: str) -> int:
+    return next(i for i, zone in enumerate(DEPLOY_ZONES[0]) if zone.name == name)
+
+
+class TestPlacementAdvantage:
+    """A non-best move is graded by its V 3 s later against the mean over the card's legal zones."""
+
+    def _grade(self, x: float, y: float, thresholds: GradeThresholds = DEFAULT_THRESHOLDS):
+        coach = CoachEngine(_LeftLaneInspector(), thresholds=thresholds)  # type: ignore[arg-type]
+        return coach.grade_move(_knight_board(), "Knight", x, y, player=0, opponent=_Waiting())
+
+    def test_a_worse_than_average_zone_is_a_blunder_with_a_better_placement(self):
+        grade = self._grade(*_zone_xy(_zone_index("mid-R")))
         assert grade.human_prob == 0.0  # the policy would never play it
-        assert grade.grade == expected
+        assert grade.placement_advantage == pytest.approx(0.0 - LEFT_LANE_ZONES / KNIGHT_ZONES)
+        assert grade.grade == GRADE_BLUNDER
+        assert grade.better_zone == _zone_index("mid-L")  # the first of the best zones
 
-    def test_custom_thresholds_change_the_grade(self):
-        coach = CoachEngine(
-            _FixedValueInspector(after=0.45),  # type: ignore[arg-type]
-            thresholds=GradeThresholds(blunder=-0.04, inaccuracy=-0.02),
-        )
-        board = new_board()
-        board.elixir[0] = 10.0
-        set_hand(board, 0, ["Knight", "Giant", "Cannon", "Musketeer"])
-        assert coach.grade_move(board, "Knight", *_zone_xy(0), player=0).grade == GRADE_BLUNDER
+    def test_the_best_zone_has_no_better_placement(self):
+        grade = self._grade(*_zone_xy(_zone_index("bridge-L")))
+        assert grade.placement_advantage == pytest.approx(1.0 - LEFT_LANE_ZONES / KNIGHT_ZONES)
+        assert grade.grade == GRADE_GOOD
+        assert grade.better_zone is None
+
+    def test_the_move_is_simulated_at_its_exact_position(self):
+        grade = self._grade(5.5, 12.0)  # nearest zone mid-L, but closer to the lane edge
+        assert grade.zone == _zone_index("mid-L")
+        assert grade.placement_advantage == pytest.approx(1.0 - LEFT_LANE_ZONES / KNIGHT_ZONES)
+
+    def test_thresholds_set_the_grade(self):
+        lenient = GradeThresholds(blunder=-0.5, inaccuracy=-0.2)
+        assert self._grade(*_zone_xy(_zone_index("mid-R")), lenient).grade == GRADE_INACCURACY
+
+    def test_without_a_model_there_is_no_placement_advantage(self):
+        coach = CoachEngine(PolicyInspector(model_path=None))
+        grade = coach.grade_move(_knight_board(), "Knight", *_zone_xy(_zone_index("mid-R")), player=0)
+        assert grade.placement_advantage is None and grade.better_zone is None
+
+
+def _final_state(model, opponent_name: str, grade: bool, ticks: int = 250) -> tuple:
+    """A LogicAgent player's match; with `grade`, each of its moves is graded first."""
+    board = Board(seed=3)
+    board.reset(seed=3)
+    coach = CoachEngine(PolicyInspector(model=model))
+    opponent = opponent_agent(model if opponent_name == "rl" else opponent_name, seed=3)
+    player = LogicAgent()
+    graded = 0
+    for _ in range(ticks):
+        move = player._decide_play(board, 0)
+        if move is not None:
+            if grade:
+                coach.grade_move(board, *move, player=0, opponent=opponent)
+                graded += 1
+            board.set_pending_play(0, move)
+        board.step(0, opponent.choose_action(board, player=1))
+    assert graded or not grade
+    return board.get_observation(0).tolist(), board.get_observation(1).tolist(), board.time, board.winner
+
+
+@pytest.mark.parametrize("opponent", [LOGIC, RANDOM, "rl"])
+def test_grading_changes_neither_the_board_nor_the_opponent(opponent, untrained_model_path):
+    model = PolicyInspector(untrained_model_path).model
+    assert _final_state(model, opponent, grade=True) == _final_state(model, opponent, grade=False)
+
+
+def test_a_scheduled_agents_clone_shares_the_model_and_copies_the_hold():
+    agent = ScheduledAgent(RandomAgent(seed=1))
+    agent.schedule.record(0)  # a noop starts a hold
+    twin = clone_agent(agent)
+    assert twin.agent is agent.agent
+    assert twin.schedule._hold_left == agent.schedule._hold_left == NOOP_HOLD_TICKS
+    twin.schedule.advance()
+    assert agent.schedule._hold_left == NOOP_HOLD_TICKS
+
+
+def test_a_bots_clone_has_its_own_rng_state():
+    bot = RandomAgent(seed=1)
+    twin = clone_agent(bot)
+    board = new_board()
+    assert [twin.choose_action(board, 1) for _ in range(20)] == [bot.choose_action(board, 1) for _ in range(20)]
 
 
 class TestClassifyGrade:
+    THRESHOLDS = GradeThresholds(blunder=-0.06, inaccuracy=-0.01)
+
     @pytest.mark.parametrize(
-        ("is_best", "delta_v", "expected"),
+        ("is_best", "advantage", "expected"),
         [
-            (True, -0.5, GRADE_BEST),  # the policy's own move is best whatever its ΔV
+            (True, -0.5, GRADE_BEST),  # the policy's own move is best whatever its advantage
             (False, None, GRADE_GOOD),
-            (False, -0.05, GRADE_GOOD),
-            (False, -0.10, GRADE_INACCURACY),  # a threshold is inclusive
-            (False, -0.20, GRADE_BLUNDER),
+            (False, 0.0, GRADE_GOOD),
+            (False, -0.01, GRADE_INACCURACY),  # a threshold is inclusive
+            (False, -0.06, GRADE_BLUNDER),
             (False, 0.3, GRADE_GOOD),
         ],
     )
-    def test_default_thresholds(self, is_best, delta_v, expected):
-        assert classify_grade(is_best, delta_v, GradeThresholds()) == expected
+    def test_thresholds(self, is_best, advantage, expected):
+        assert classify_grade(is_best, advantage, self.THRESHOLDS) == expected
 
-    def test_thresholds_default_to_the_v2_constants(self):
-        assert GradeThresholds() == GradeThresholds(BLUNDER_DELTA_V, INACCURACY_DELTA_V)
+    def test_each_coach_model_has_thresholds_and_v3_is_the_default(self):
+        assert set(PLACEMENT_THRESHOLDS) == {"v3", "shipped"}
+        assert DEFAULT_THRESHOLDS == PLACEMENT_THRESHOLDS["v3"]
+        assert CoachEngine(PolicyInspector(model_path=None)).thresholds == DEFAULT_THRESHOLDS
 
     @pytest.mark.parametrize(("blunder", "inaccuracy"), [(-0.1, -0.2), (-0.1, -0.1)])
     def test_blunder_must_be_below_inaccuracy(self, blunder, inaccuracy):

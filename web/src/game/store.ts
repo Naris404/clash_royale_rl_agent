@@ -31,6 +31,7 @@ export class GameStore {
 
   hint: Hint | null = null;
   toasts: Toast[] = [];
+  lastFeedback: Feedback | null = null; // the grade of the player's latest move
   keyMoments: KeyMoment[] = [];
   matchEnd: (MatchEndDetail & { winner?: number | null }) | null = null;
   lastError: string | null = null;
@@ -68,6 +69,7 @@ export class GameStore {
         this.matchEnd = null;
         this.keyMoments = [];
         this.toasts = [];
+        this.lastFeedback = null;
         break;
       case "snapshot":
         this.prevSnap = this.currSnap;
@@ -83,6 +85,7 @@ export class GameStore {
         this.hint = msg;
         break;
       case "feedback":
+        this.lastFeedback = msg;
         this.toasts = [
           ...this.toasts.slice(-3),
           { id: this.toastSeq++, feedback: msg, expiresAt: performance.now() + 4500 },

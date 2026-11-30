@@ -180,7 +180,8 @@ class GameSession:
                 ]
 
             messages: list[ServerMessage] = []
-            grade = self.coach.grade_move(self.board, card, x, y, player=0)
+            # the look-ahead plays copies of the real opponent, so grading changes neither it nor the board
+            grade = self.coach.grade_move(self.board, card, x, y, player=0, opponent=self.opponent)
             self.move_log.append({"time": self.board.time, **asdict(grade)})
             if self.coach_enabled:
                 messages.append(
@@ -190,7 +191,8 @@ class GameSession:
                         card=grade.card,
                         zone=grade.zone,
                         human_prob=grade.human_prob,
-                        delta_value=grade.delta_value,
+                        placement_advantage=grade.placement_advantage,
+                        better_zone=grade.better_zone,
                         best_card=grade.best_card,
                         best_zone=grade.best_zone,
                         reason=grade.reason,

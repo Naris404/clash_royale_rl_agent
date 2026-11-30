@@ -31,6 +31,8 @@ export const STRINGS = {
     grade_blunder: "Błąd",
     grade_unknown: "Ruch zapisany",
     better_was: "Lepiej:",
+    last_move: "Ostatni ruch",
+    placement_advantage: "Ustawienie względem innych stref tej karty",
     match_end: "Koniec meczu",
     you_won: "Wygrałeś!",
     you_lost: "Przegrałeś",
@@ -46,7 +48,6 @@ export const STRINGS = {
     move_history: "Historia Twoich ruchów",
     no_moves: "Nie zagrałeś żadnej karty.",
     match_review: "Przegląd meczu",
-    evaluation: "Ocena",
     evaluation_graph: "Szansa na wygraną w czasie meczu",
     evaluation_graph_hint: "Twoja szansa na wygraną, jak na pasku oceny: linia przerywana to 50% (wyrównany mecz). Kliknij punkt, aby zobaczyć ruch.",
     evaluation_needs_model: "Wykres szansy na wygraną wymaga modelu v3, który nie został wczytany.",
@@ -118,6 +119,8 @@ export const STRINGS = {
     grade_blunder: "Blunder",
     grade_unknown: "Move recorded",
     better_was: "Better:",
+    last_move: "Last move",
+    placement_advantage: "Placement against the card's other zones",
     match_end: "Match over",
     you_won: "You won!",
     you_lost: "You lost",
@@ -133,7 +136,6 @@ export const STRINGS = {
     move_history: "Your move history",
     no_moves: "You played no cards.",
     match_review: "Match review",
-    evaluation: "Evaluation",
     evaluation_graph: "Win chance over the match",
     evaluation_graph_hint: "Your win chance, as on the evaluation bar: the dashed line is 50% (an even match). Click a dot to see the move.",
     evaluation_needs_model: "The win-chance graph needs the v3 model, which is not loaded.",
@@ -238,6 +240,11 @@ export function zoneLabel(zone: number | null | undefined, lang: Lang): string {
   ];
   if (zone == null || zone < 0 || zone >= en.length) return "";
   return lang === "pl" ? pl[zone] : en[zone];
+}
+
+/** The Better placement of a played card, e.g. "Better: Knight → left bridge". */
+export function betterPlacement(card: string, zone: number, lang: Lang): string {
+  return `${STRINGS[lang].better_was} ${card} → ${zoneLabel(zone, lang)}`;
 }
 
 export function signed(value: number): string {

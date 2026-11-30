@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { formatTime, gradeLabel, signed, Strings, zoneLabel } from "../i18n";
+import { betterPlacement, formatTime, gradeLabel, signed, Strings, zoneLabel } from "../i18n";
 import type { MatchEndDetail, MoveLogEntry } from "../net/types";
 import { cardEmoji } from "../scene/emoji";
 import { EvaluationGraph } from "./EvaluationGraph";
@@ -23,7 +23,7 @@ interface MoveRowProps {
 }
 
 function MoveRow({ move, strings, lang, selected, onSelect }: MoveRowProps) {
-  const { value_before: before, value_after: after, delta_value: delta } = move;
+  const { placement_advantage: advantage, better_zone: betterZone } = move;
   const row = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (selected) row.current?.scrollIntoView({ block: "nearest" });
@@ -39,10 +39,13 @@ function MoveRow({ move, strings, lang, selected, onSelect }: MoveRowProps) {
       <div>
         <MoveLabel move={move} lang={lang} />
       </div>
-      {before != null && after != null && delta != null && (
+      {advantage != null && (
         <div className="move-detail">
-          {strings.evaluation}: {signed(before)} → {signed(after)} ({signed(delta)})
+          {strings.placement_advantage}: {signed(advantage)}
         </div>
+      )}
+      {move.grade !== "best" && betterZone != null && (
+        <div className="move-detail">{betterPlacement(move.card, betterZone, lang)}</div>
       )}
       <div className="move-detail">
         {move.grade === "best" ? (

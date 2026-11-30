@@ -115,6 +115,18 @@ class PolicyInspector:
         with self._lock, torch.no_grad():
             return float(self._model.policy.predict_values(self._observation_tensor(board, player)).item())
 
+    def values(self, boards: Sequence[Board], player: int = 0) -> Optional[np.ndarray]:
+        """V(s) of several boards from `player`'s perspective in one forward pass; None without a model."""
+        if self._model is None:
+            return None
+
+        import torch
+
+        obs = np.stack([board.get_observation(player) for board in boards])
+        with self._lock, torch.no_grad():
+            obs_t = torch.as_tensor(obs, dtype=torch.float32, device=self._model.policy.device)
+            return self._model.policy.predict_values(obs_t).squeeze(-1).cpu().numpy().astype(float)
+
     def _observation_tensor(self, board: Board, player: int):
         """The player's observation as a batch-of-one float tensor on the model's device."""
         import torch
