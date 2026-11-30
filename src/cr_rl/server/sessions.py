@@ -103,6 +103,7 @@ class GameSession:
         rl_model: Any = None,
         rl_model_id: Optional[str] = None,
         bar_inspector: Optional[PolicyInspector] = None,
+        coach_model_id: Optional[str] = None,
     ):
         if mode not in VALID_MODES:
             raise ValueError(f"Nieznany tryb gry: {mode!r}")
@@ -113,8 +114,10 @@ class GameSession:
 
         self.board = Board(seed=seed)
         self.board.reset(seed=seed)
-        # the Coach runs in every mode to build the Match review; only Coach mode shows it live
+        # the Coach runs in every mode to build the Match review; only Coach mode shows it live.
+        # `coach_model_id` is the catalogue id of the inspector's model (None: heuristic or not from the catalogue)
         self.coach = CoachEngine(inspector, lang=lang)
+        self.coach_model_id = coach_model_id
         self.coach_enabled = mode == MODE_COACH
         # the evaluation bar's critic (v3), separate from the Coach's model; it also drives the Key moments
         # and the Match review's evaluation in every mode (ADR-0008)
@@ -443,7 +446,10 @@ class GameSession:
 
 
 class SessionManager:
-    """Registry of active sessions; shared PolicyInspectors and Model catalogue (each model once in RAM)."""
+    """Registry of active sessions; shared PolicyInspectors and Model catalogue (each model once in RAM).
+
+    `inspector` holds the Shipped model; the Coach and the evaluation bar read catalogue entries.
+    """
 
     def __init__(
         self, inspector: Optional[PolicyInspector] = None, catalogue: Optional[ModelCatalogue] = None
@@ -453,6 +459,10 @@ class SessionManager:
         # the evaluation bar always reads the v3 critic, whatever model the Coach uses (ADR-0008);
         # it reuses the catalogue's loaded copy and has no model when the v3 file is missing
         self.bar_inspector = PolicyInspector(None, model=self.catalogue.model(EVAL_BAR_MODEL_ID))
+        # the Coach's Hints and grades use the v3 entry whatever the RL Opponent plays, else the Shipped
+        # model, else the heuristic Coach (ADR-0009)
+        self.coach_model_id, coach_model = self.catalogue.coach_model()
+        self.coach_inspector = PolicyInspector(None, model=coach_model)
         self._sessions: dict[str, GameSession] = {}
 
     def create(
@@ -462,8 +472,9 @@ class SessionManager:
         playing = self.catalogue.resolve(model_id)
         rl_model_id, rl_model = playing if playing else (None, None)
         session = GameSession(
-            str(uuid.uuid4()), mode, self.inspector, lang=lang, seed=seed,
+            str(uuid.uuid4()), mode, self.coach_inspector, lang=lang, seed=seed,
             rl_model=rl_model, rl_model_id=rl_model_id, bar_inspector=self.bar_inspector,
+            coach_model_id=self.coach_model_id,
         )
         self._sessions[session.id] = session
         logger.info("Created session %s (mode=%s)", session.id, mode)

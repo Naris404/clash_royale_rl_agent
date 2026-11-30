@@ -56,7 +56,7 @@ clash_royale_rl_agent/
 ├── scripts/           # development utilities
 ├── docs/              # project docs and thesis material (docs/thesis)
 ├── models/            # models (gitignored); stats/coach_validation.json (historical Coach check) is committed
-├── experiment_runs/   # training runs (gitignored); each plan's, coach_validation/ and eval_bar/ results.json are committed
+├── experiment_runs/   # training runs (gitignored); each plan's, coach_validation/, eval_bar/ and hint_check/ results.json are committed
 └── pyproject.toml      # package and cr-rl-* commands
 ```
 
@@ -177,9 +177,9 @@ docker run --rm -p 8000:8000 clash-royale-rl-coach
 ```
 
 The multi-stage image builds the frontend and runs the API as a non-root user.
-The `models/ppo_cr_best.zip` model is included if it is present in the build
-context. Alternatively, set `MODEL_URL`; without a model the app falls back to
-the heuristic coach. Publishing instructions: [DEPLOYMENT.md](DEPLOYMENT.md).
+The models in `models/` are included if they are present in the build context:
+the Coach uses `ppo_cr_v3.zip`, else the Shipped model `ppo_cr_best.zip`, which can
+also come from `MODEL_URL`; without a model the app falls back to the heuristic coach. Publishing instructions: [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## License
 

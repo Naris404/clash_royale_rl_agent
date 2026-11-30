@@ -14,5 +14,7 @@ COACH_VALIDATION_DIR = EXPERIMENT_RUNS_DIR / "coach_validation"  # written by cr
 COACH_VALIDATION_RESULTS_FILENAME = "results.json"
 EVAL_BAR_DIR = EXPERIMENT_RUNS_DIR / "eval_bar"  # written by cr-rl-eval-bar
 EVAL_BAR_RESULTS_FILENAME = "results.json"
+HINT_CHECK_DIR = EXPERIMENT_RUNS_DIR / "hint_check"  # written by cr-rl-hint-check
+HINT_CHECK_RESULTS_FILENAME = "results.json"
 WEB_DIR = PROJECT_ROOT / "web"
 WEB_DIST_DIR = WEB_DIR / "dist"

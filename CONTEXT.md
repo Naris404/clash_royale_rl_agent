@@ -111,7 +111,7 @@ Move suggestions and post-hoc move grades surfaced during a session; heuristic
 _Avoid_: assistant, advisor
 
 **Hint**:
-A proactive coach suggestion for the next move.
+A proactive coach suggestion for the next move, from the Coach's model (the v3 model, ADR-0009).
 _Avoid_: tip, recommendation
 
 **Key moment**:
@@ -136,6 +136,11 @@ The stand-in for a human player in the Coach validation: the rule-based bot, eac
 replaced with probability ε by a uniformly random legal play, so its skill is known and adjustable.
 _Avoid_: human proxy, simulated human, ε-LogicAgent (that is a Training opponent)
 
+**Hinted proxy**:
+The rule-based bot, each of whose plays is replaced with probability p by the Coach's Hint, in the Hint
+check: it measures whether following the Hints wins more matches (ADR-0009).
+_Avoid_: coached bot, the bot with the coach enabled (that is an Opponent)
+
 **Opponent**:
 Who the human plays against: the rule-based bot, the RL policy (a model from the
 Model catalogue), or the bot with the coach enabled.
@@ -155,13 +160,14 @@ _Avoid_: new model
 
 **v3 model**:
 A v2 Final model fine-tuned further by self-play against Past selves and Exploiters.
-It is v2 plus a fine-tuning stage, not a new architecture.
+It is v2 plus a fine-tuning stage, not a new architecture. It is the Coach's model: the Coach's
+Hints and grades (ADR-0009) and the evaluation bar (ADR-0008) read it.
 _Avoid_: v2.1, retrained model
 
 **Shipped model**:
 The v2 checkpoint chosen by the selection protocol (ADR-0002) that passed the Ship
-gate. It is the default RL Opponent and the model behind the Coach's Hints and grades
-(the evaluation bar reads the v3 model, ADR-0008).
+gate. It is the default RL Opponent; the Coach uses it only when the v3 model is
+unavailable (ADR-0009).
 _Avoid_: best model, default model
 
 **Model catalogue**:
