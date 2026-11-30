@@ -70,8 +70,9 @@ def create_app(
             app.state.inspector, ModelCatalogue(app.state.inspector.model, models_dir)
         )
         logger.info(
-            "Server started; RL model: %s; evaluation bar: %s",
-            app.state.inspector.model_path or "none (heuristic coach)",
+            "Server started; Shipped model: %s; Coach model: %s; evaluation bar: %s",
+            app.state.inspector.model_path or "none",
+            app.state.sessions.coach_model_id or "none (heuristic coach)",
             "v3 critic" if app.state.sessions.bar_inspector.available else "off (no v3 model)",
         )
         yield
@@ -96,6 +97,7 @@ def create_app(
             "status": "ok",
             "shipped_model_available": app.state.inspector.available,
             "eval_bar_available": app.state.sessions.bar_inspector.available,
+            "coach_model": app.state.sessions.coach_model_id,  # a catalogue id; None for the heuristic Coach
             "active_sessions": len(app.state.sessions),
         }
 

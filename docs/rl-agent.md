@@ -15,8 +15,8 @@ mirror deck), ADR-0005 (arena geometry reopened as **env-v1.1**).
 |---|---|
 | Documented layout | 279-dim observation (version 2), 53 actions (13 deploy zones) |
 | Simulation | env-v1.1 (env-v1 plus the arena geometry of ADR-0005, below): 8-card Deck, air units and splash; crowns decide the match; double elixir from 2:00, overtime and a weakest-tower tiebreak. Playtested and signed off ([checklist](playtest-env-v1.md#env-v11-sign-off)); frozen, tagged `env-v1.1` |
-| Trained model for this layout | the **v2 model**: run `full-seed0` of the final configuration, checkpoint at 601,524 steps, trained on env-v1.1; passes the Ship gate and is the **Shipped model**: the default web RL Opponent and the model behind the Coach's Hints and grades (`models/ppo_cr_best.zip`; the evaluation bar reads v3, see [Evaluation bar](#evaluation-bar)), see [Results](#v2-model). The player can also pick the self-play model and the v3 model, see [Model catalogue](#model-catalogue) |
-| **v3 model** | v2 fine-tuned by self-play against Exploiters (ADR-0007); missed its target, so it is not the Shipped model. It is a Model catalogue entry, see [Results](#v3-model) |
+| Trained model for this layout | the **v2 model**: run `full-seed0` of the final configuration, checkpoint at 601,524 steps, trained on env-v1.1; passes the Ship gate and is the **Shipped model**: the default web RL Opponent (`models/ppo_cr_best.zip`), and the Coach's model only when v3 is unavailable, see [Results](#v2-model). The player can also pick the self-play model and the v3 model, see [Model catalogue](#model-catalogue) |
+| **v3 model** | v2 fine-tuned by self-play against Exploiters (ADR-0007); missed its target, so it is not the Shipped model. It is a Model catalogue entry and the Coach's model: the Coach's Hints and grades (ADR-0009, see [Hint check](#hint-check)) and the evaluation bar (ADR-0008) read it, see [Results](#v3-model) |
 | **v1 model** | historical result only (13 actions); cannot run in env-v1, see [Results](#results) |
 
 The observation and action layout above is the contract: the observation is pinned by
@@ -444,6 +444,8 @@ later in a run continue the env indices of the earlier ones, so no seed is repla
 - `cr-rl-eval-bar`: the Eval bar check, does the Critic advantage behind the Evaluation bar predict the winner and
   is its win chance calibrated; writes `experiment_runs/eval_bar/results.json` (committed), see
   [Eval bar check](#eval-bar-check).
+- `cr-rl-hint-check`: the Hint check, does a `LogicAgent` that follows the Coach's Hints win more, with v2 or v3
+  Hints; writes `experiment_runs/hint_check/results.json` (committed), see [Hint check](#hint-check).
 
 No sweep results are committed yet.
 
@@ -623,8 +625,11 @@ catalogue files; use it to check the pipeline before the long run.
 
 The home screen lets the player choose which model plays the RL Opponent in a match vs RL. The
 choices are the fixed **Model catalogue** in `cr_rl/server/model_catalogue.py`; a player picks an entry
-by id, never a file. The Coach's Hints and grades always use the Shipped model and its evaluation bar
-always reads the `v3` entry, whatever is picked (see [Evaluation bar](#evaluation-bar)).
+by id, never a file. The Coach's Hints and grades and its evaluation bar always read the `v3` entry, whatever
+is picked (ADR-0009, ADR-0008). Without the v3 file, or with one of an outdated layout, the Coach uses the
+Shipped model, and without both its `LogicAgent` heuristic; the bar is hidden (see
+[Evaluation bar](#evaluation-bar)). `GET /api/health` reports the Coach's entry as `coach_model` (`"v3"`,
+`"shipped"` or `null`), and `GameSession.coach_model_id` holds the same id.
 
 | id | File | Model |
 |---|---|---|
@@ -994,7 +999,9 @@ v3 kept the habit, slightly less often: it still sends Arrows at a tower about 3
 always as soon as it has 3 elixir. Blocking the play no longer changes v3's win rate against either opponent,
 so for v3 the habit neither wins nor loses matches.
 
-**Coach check.** v3 is not used for the Coach. In [Coach validation](#coach-validation) its grades rank won
+**Coach check.** The Coach's Hints come from v3 (ADR-0009): a `LogicAgent` that follows every Hint wins 69.5%
+with v3's Hints and 59.8% with v2's, see [Hint check](#hint-check). Its ΔV grades are weaker than v2's. In
+[Coach validation](#coach-validation) its grades rank won
 against lost matches of the same noise level and opponent correctly in only 43.9% [41.7, 46.3] of pairs with
 its own calibrated thresholds (42.9% [40.7, 45.1] with the fixed v2 ones), against 72.1% [70.0, 74.1] for the
 v2 Shipped model. v3's value function rates the typical proxy move as a gain (median ΔV +0.073 against −0.002
@@ -1100,9 +1107,10 @@ How to read the result:
   deviation of about 0.20 (v2) and 0.21 (v3) on the Report moves, so the expected cost of one random move
   is about a tenth of the noise in its grade, and even an accurate per-move grader would reach only a low
   AUC here. The estimate assumes the cost is spread evenly over the moves.
-- **The product Coach keeps the v2 Shipped model with the fixed thresholds −0.20 / −0.10.** Calibration
-  reproduces them for v2 (−0.205 / −0.096) and moves none of its pooled metrics by more than 0.003, and
-  v3 is not an alternative. The proxy is `LogicAgent` plus random noise, not a human, so the numbers bound
+- **The fixed thresholds −0.20 / −0.10 fit the v2 Shipped model.** Calibration reproduces them for v2
+  (−0.205 / −0.096) and moves none of its pooled metrics by more than 0.003, while v3's ΔV grades are weaker
+  with any thresholds. The Coach's model is now v3 for its Hints ([Hint check](#hint-check), ADR-0009), so
+  its grades read v3's value function. The proxy is `LogicAgent` plus random noise, not a human, so the numbers bound
   what the grades can do for players like it; they are not a human-labelled benchmark.
 
 ### Eval bar check
@@ -1228,6 +1236,56 @@ symmetric, so A depends on the observation convention (the P1 view mirrors y onl
 convention the models were trained with. k belongs to the current `models/ppo_cr_v3.zip`; another v3 file
 needs a new fit. The overtime checkpoints rest on few matches (467 at 210 s).
 
+### Hint check
+
+Is a Hint worth following, and are v3's Hints better than v2's? `cr-rl-hint-check`
+(`cr_rl/experiments/hint_check.py`) plays a **Hinted proxy** (player 0): `LogicAgent` whose every play is,
+with probability p, replaced by the Coach's Hint, the Coach model's most likely legal card play. Noop is
+excluded because the timing stays LogicAgent's, as in the Noisy proxy, so at p = 0 the proxy is exactly the
+[Coach validation](#coach-validation)'s ε = 0 match. The follow draws have their own RNG (`{seed}/hint/{p}`),
+the same for both Coach models, so at one p both are followed at the same plays. Player 1 is `LogicAgent`,
+`RandomAgent`, the v2 Shipped model or v3, played as in the Coach validation.
+
+Design: the 200 Report seeds × 4 opponents at p = 0 (800 matches, the shared baseline), plus 200 × 4 × 2 Coach
+models (v2 `models/ppo_cr_best.zip`, v3 `models/ppo_cr_v3.zip`) × p ∈ {0.25, 0.5, 0.75, 1}, 7,200 matches.
+Win rates have a 95% Wilson interval. The paired change is the mean over seeds of each seed's mean win change
+against its own p = 0 matches, with a 95% bootstrap percentile interval over seeds (2,000 resamples, seed 0).
+
+**Command.** `cr-rl-hint-check --workers 6` writes `experiment_runs/hint_check/results.json` (committed:
+settings, both models' SHA-256, every number below and one row per match). A smoke run: `cr-rl-hint-check
+--report-seeds 3 --levels 1 --opponents logic random --output <scratch dir>`. Run with `--workers 3` on the
+laptop, 30 November 2026, in 9 minutes.
+
+**Win rate over all opponents** (each cell 800 matches; the last column is the Noisy proxy at ε = p from the
+Coach validation, random plays at the same rate):
+
+| p | v2 Hints | paired change | v3 Hints | paired change | random plays |
+|---|---|---|---|---|---|
+| 0 | 43.1% [39.7, 46.6] | | 43.1% [39.7, 46.6] | | 43.1% |
+| 0.25 | 39.9% [36.5, 43.3] | −3.2 [−7.1, +0.4] | 42.4% [39.0, 45.8] | −0.8 [−4.5, +3.0] | 36.1% |
+| 0.5 | 42.1% [38.7, 45.6] | −1.0 [−4.6, +2.8] | 42.4% [39.0, 45.8] | −0.8 [−4.8, +3.1] | 27.0% |
+| 0.75 | 51.5% [48.0, 54.9] | +8.4 [+4.2, +12.4] | 52.4% [48.9, 55.8] | +9.2 [+5.1, +13.6] | 22.4% |
+| 1 | 59.8% [56.3, 63.1] | +16.6 [+12.2, +20.9] | 69.5% [66.2, 72.6] | +26.4 [+22.0, +30.6] | 19.1% |
+
+**Per opponent at p = 1** (200 matches each; p = 0 in brackets): v2 Hints win 76.0% against `LogicAgent`
+(47.5%), 91.5% against `RandomAgent` (87.0%), 36.5% against v2 (10.0%) and 35.0% against v3 (28.0%); v3 Hints
+win 73.5%, 97.5%, 58.0% and 49.0%.
+
+Of the followed Hints, 18–27% were LogicAgent's own card and 3–7% its own move (card and zone), so following
+a Hint nearly always changes the play.
+
+How to read the result:
+
+- **Following the Hints wins; replacing plays at random loses.** At p = 1 the proxy wins 16.6 (v2) and 26.4
+  (v3) points more than `LogicAgent` alone, while random replacements at the same rate cost 24 points.
+- **Following a few Hints does not help.** At p ≤ 0.5 neither model's paired change differs from 0: mixing a
+  few Hints into `LogicAgent`'s plan gains nothing. The gain appears at p = 0.75 and grows to p = 1.
+- **v3's Hints are better than v2's**, and the Coach uses them (ADR-0009). At p = 1 the Wilson intervals do not
+  overlap (69.5% [66.2, 72.6] against 59.8% [56.3, 63.1]); v3's Hints win more against both learned models and
+  `RandomAgent` and about as often against `LogicAgent` (73.5% against 76.0%).
+- Limits: the proxy is `LogicAgent` plus Hints, not a human, and it plays the Hint at LogicAgent's timing; the
+  live Coach can also suggest waiting (noop), which this check does not follow.
+
 ## Known limitations
 
 Facts about the current code and the v2 results that limit what they show:
@@ -1246,10 +1304,10 @@ Facts about the current code and the v2 results that limit what they show:
   about 3 in 4 matches against its own 1M final model (see [Results](#v2-model)). v3 selects by a
   Reference pool of learned models and `LogicAgent` (ADR-0007), but its target still asks for about
   90% against `LogicAgent`, which no model with self-play training reaches (see [v3 model](#v3-model)).
-- **The Coach depends on the Shipped model's value function.** The Coach thresholds are tuned to the v2
-  Shipped model; graded by v3, won matches rank below lost ones more often than not, with or without
-  calibrated thresholds, so a stronger opponent model is not automatically a better Coach model (see
-  [Coach validation](#coach-validation)).
+- **The Coach's grades depend on its model's value function.** The thresholds −0.20 / −0.10 are tuned to the
+  v2 Shipped model; graded by v3, now the Coach's model for its Hints, won matches rank below lost ones more
+  often than not, with or without calibrated thresholds (see [Coach validation](#coach-validation)). Better
+  Hints ([Hint check](#hint-check)) do not make better ΔV grades.
 - **Move grades reflect the position more than the move.** In the Coach validation, `LogicAgent` moves
   and random moves get the same grades (AUC about 0.50); the grades separate won from lost matches, not
   good from bad single moves.
@@ -1290,3 +1348,4 @@ Facts about the current code and the v2 results that limit what they show:
 | 2026-11-29 | [Evaluation bar](#evaluation-bar) (ADR-0008): the bar shows the win chance σ(1.676 · A) of the v3 Critic advantage A = V(player) − V(opponent) instead of the Coach model's V(s) min-max stretched over the match; the Hint carries `advantage` and `win_prob`, the panel shows A as a signed number, and `/api/health` reports `eval_bar_available`. Hints, grades and Key moments are unchanged. Observation and action layout unchanged. |
 | 2026-11-29 | Key moments and the Match review follow the [Evaluation bar](#evaluation-bar) (#90): the server samples the bar's win chance every 0.5 s in every mode; a Key moment is a swing of at least `KEY_MOMENT_SWING` = 0.115 ([measured](#key-moment-threshold) from the Eval bar check traces), noted in points of win chance; `key_moment` carries `swing` instead of `delta_value`, the review's Key moments carry `swing` and `win_prob`, and its `evaluation` samples carry `win_prob` instead of `value`, plotted 0–100%. `KEY_MOMENT_DELTA_V` and the Coach's `KeyMomentTracker` are removed (the tracker moved to `cr_rl/coach/eval_bar.py`). Grades and ΔV unchanged. Observation and action layout unchanged. |
 | 2026-11-29 | [Eval bar check](#eval-bar-check): `cr-rl-eval-bar` plays the Coach validation's design (Selection and Report seeds) reading both Critics every 0.5 s and compares the old bar, raw V0, the Critic advantage A and tower HP (pair accuracy over time, increment over tower HP and crowns, start, role-swap and lane-flip checks), fits the map σ(k·A) on the Selection seeds (k = 1.676 for v3, `EVAL_BAR_SLOPE`) and measures its calibration on the Report seeds; writes `experiment_runs/eval_bar/results.json` (committed) and the thesis figures (`--plots-only`). `cr_rl.stats.metrics` gains `StratifiedPairs`, `fit_logistic` and the reliability helpers. Observation and action layout unchanged. |
+| 2026-11-30 | Coach Hints from v3 (ADR-0009): the Coach's Hints, top 3, `best` grade and feedback best move (and the ΔV of its grades) use the Model catalogue's `v3` entry in every mode, whatever RL Opponent is picked; without a usable v3 file the Shipped model, without both the heuristic. `ModelCatalogue.coach_model()`, `SessionManager.coach_model_id` / `GameSession.coach_model_id` name the entry in use and `/api/health` reports it as `coach_model`. [Hint check](#hint-check): `cr-rl-hint-check` plays a Hinted proxy (`LogicAgent` following the Hint with probability p) against the Coach validation's opponents on the Report seeds and writes `experiment_runs/hint_check/results.json` (committed); following every Hint wins 69.5% with v3 and 59.8% with v2, against 43.1% for `LogicAgent`. `eval_bar_check.match_workers` is the shared worker pool of both checks. Observation and action layout unchanged. |

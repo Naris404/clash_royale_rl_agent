@@ -25,15 +25,17 @@ class CatalogueEntry:
 
 
 DEFAULT_MODEL_ID = "shipped"
-EVAL_BAR_MODEL_ID = "v3"  # the entry whose critic drives the Coach's evaluation bar (ADR-0008)
+V3_MODEL_ID = "v3"
+EVAL_BAR_MODEL_ID = V3_MODEL_ID  # the entry whose critic drives the Coach's evaluation bar (ADR-0008)
+COACH_MODEL_ID = V3_MODEL_ID  # the entry behind the Coach's Hints and grades; else the Shipped model (ADR-0009)
 
 CATALOGUE = (
     CatalogueEntry(
         id=DEFAULT_MODEL_ID,
         label={"en": "Shipped model", "pl": "Model wdrożony"},
         description={
-            "en": "The default opponent, and the model behind the Coach's hints and move grades.",
-            "pl": "Domyślny przeciwnik i model, z którego Trener bierze podpowiedzi i oceny ruchów.",
+            "en": "The default opponent.",
+            "pl": "Domyślny przeciwnik.",
         },
         filename=None,
     ),
@@ -62,18 +64,18 @@ CATALOGUE = (
         filename="ppo_cr_self_play.zip",
     ),
     CatalogueEntry(
-        id=EVAL_BAR_MODEL_ID,
+        id=V3_MODEL_ID,
         label={"en": "v3 model", "pl": "Model v3"},
         description={
             "en": (
                 "Trained further after self-play, against its past versions and opponents trained to find "
                 "its weaknesses: wins 73.5% against the rule-based bot, but beats the shipped model in 78% of "
-                "head-to-head matches."
+                "head-to-head matches. The Coach's hints and move grades come from this model."
             ),
             "pl": (
                 "Trenowany dalej po self-play, przeciwko własnym wcześniejszym wersjom i przeciwnikom "
                 "uczonym szukać jego słabości: wygrywa 73,5% meczów z botem regułowym, ale pokonuje model "
-                "wdrożony w 78% bezpośrednich pojedynków."
+                "wdrożony w 78% bezpośrednich pojedynków. Z tego modelu Trener bierze podpowiedzi i oceny ruchów."
             ),
         },
         filename="ppo_cr_v3.zip",
@@ -112,6 +114,13 @@ class ModelCatalogue:
     def model(self, model_id: str) -> Any:
         """The loaded model of an entry; None when its file is missing or has an outdated layout."""
         return self._models[model_id]
+
+    def coach_model(self) -> tuple[Optional[str], Any]:
+        """The (id, model) behind the Coach: the v3 entry, else the Shipped model; (None, None) without both."""
+        for model_id in (COACH_MODEL_ID, DEFAULT_MODEL_ID):
+            if self._models[model_id] is not None:
+                return model_id, self._models[model_id]
+        return None, None
 
     def resolve(self, model_id: Optional[str]) -> Optional[tuple[str, Any]]:
         """The (id, model) to play; no id means the Shipped model, or None when it is unavailable."""
