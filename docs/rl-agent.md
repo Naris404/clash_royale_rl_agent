@@ -875,11 +875,9 @@ Noisy proxy's moves at ε = 0 (pure `LogicAgent` play) on the 100 Selection seed
 opponents of the [Coach validation](#coach-validation) (400 matches, 6,771 moves): a blunder is as rare as
 LogicAgent's worst 10% of placements. Calibration uses only Selection seeds, so the Report seeds that
 measure the grades never set them. `cr-rl-coach-validate` computes them (`calibration` in its
-`results.json`). The values above were computed from the replay of the same design that chose the signal
-(see [Coach validation](#coach-validation)); the repo's grader reproduces that replay's Placement advantage
-exactly (all 240 values of 8 calibration matches, both models). The full rerun of the command with this
-code was stopped by low memory at 3,300 of 4,400 matches, so `experiment_runs/coach_validation/results.json`
-still holds the earlier ΔV run until the command is rerun.
+`results.json`). The values were first computed from the replay of the same design that chose the signal
+(see [Coach validation](#coach-validation)); the full run of the command with this code
+(`experiment_runs/coach_validation/results.json`, 30 November 2026) gives the same thresholds.
 
 **Earlier ΔV thresholds.** Before ADR-0010 the grade used ΔV = V(after the play and 3 passive ticks) −
 V(before), with the hand-set v2 thresholds −0.20 / −0.10 (V is about 2 · P(win) − 1, so −0.20 is about
@@ -1043,8 +1041,9 @@ matches, see [Coach thresholds](#coach-thresholds)); everything below is measure
 ε ∈ {0, 0.25, 0.5, 0.75, 1} × 4 opponents, a full factorial of 4,000 matches with 79,860 graded moves.
 A match's grade is the mean score of its moves (best 1.0, good 0.75, inaccuracy 0.4, blunder 0). Win rates
 have a 95% Wilson interval; every other interval is a 95% bootstrap percentile interval (2,000 resamples,
-matches resampled within each (ε, opponent) cell, seed 0). Run with the code of this change and `--workers
-12` on the laptop, 24 November 2026, in 7.5 minutes; `results.json` records both models' SHA-256.
+matches resampled within each (ε, opponent) cell, seed 0). The ΔV tables in this part come from the run of
+24 November 2026 (`--workers 12`, 7.5 minutes; its `results.json` is in commit 9f94dd2). The committed
+`results.json` is now the Placement advantage run below; both record the models' SHA-256.
 
 **Manipulation check.** More noise must make the proxy lose more, or the grades have nothing to track.
 Win rate of the proxy (wins in brackets per opponent):
@@ -1132,11 +1131,11 @@ Spearman ρ use grades with each model's calibrated thresholds:
 | Coach | Signal | Move AUC | Stratified pair accuracy | Spearman ρ (ε, match grade) |
 |---|---|---|---|---|
 | v2 | ΔV, 0.3 s passive (the old grade) | 0.496 [0.491, 0.500] | 72.2% [70.1, 74.4] | −0.244 |
-| v2 | Placement advantage, 3 s | 0.609 [0.604, 0.613] | 69.8% [67.6, 71.9] | −0.307 |
+| v2 | Placement advantage, 3 s | 0.609 [0.604, 0.614] | 69.8% [67.7, 71.8] | −0.307 |
 | v3 | ΔV, 0.3 s passive (the old grade) | 0.531 [0.526, 0.535] | 43.9% [41.7, 46.1] | −0.224 |
 | v3 | Placement advantage, 0.3 s | 0.623 [0.617, 0.627] | 47.6% [45.3, 49.8] | −0.204 |
 | v3 | Placement advantage, 1 s | 0.609 [0.604, 0.613] | 49.2% [46.9, 51.6] | −0.151 |
-| v3 | **Placement advantage, 3 s (the grade)** | **0.661 [0.656, 0.666]** | 53.1% [50.9, 55.5] | **−0.428** |
+| v3 | **Placement advantage, 3 s (the grade)** | **0.661 [0.656, 0.666]** | 53.1% [50.8, 55.5] | **−0.428** |
 | v3 | Placement advantage, 5 s | 0.610 [0.605, 0.614] | 53.5% [51.4, 55.9] | −0.207 |
 | v3 | Placement advantage, 10 s | 0.555 [0.550, 0.561] | 54.6% [52.6, 56.7] | +0.082 |
 
@@ -1149,9 +1148,12 @@ Spearman ρ use grades with each model's calibrated thresholds:
 - **It grades placement only.** Every zone in the comparison plays the same card at the same moment, so a
   wrong card or a play that should have waited is not judged; the Hint still shows the policy's own move.
 
-These rows come from the replay scripts, not from `results.json`; rerunning `cr-rl-coach-validate`
-(stopped by low memory at 3,300 of 4,400 matches with this code) writes the same signal with 2,000
-resamples.
+The two 3 s rows are from `cr-rl-coach-validate` with this code (`results.json`, 2,000 resamples; 30
+November 2026, `--workers 5`, 34 minutes); it reproduced the replay's values and the calibrated thresholds
+exactly. The other rows come from the replay scripts. In that run the grades' point-biserial r is +0.373
+[0.346, 0.400] for v2 and +0.106 [0.075, 0.136] for v3 (permutation p = 0.0001), and the grade AUC
+(`LogicAgent` > random, with thresholds) is 0.544 for v2 and 0.588 for v3. v3's pair accuracy at ε = 0
+per opponent: `LogicAgent` 55.9%, `RandomAgent` 67.0%, v2 46.6%, v3 44.7%.
 
 ### Eval bar check
 
